@@ -1,0 +1,30 @@
+VEYA REMOTE + VEYA TV — BLUETOOTH PAIRING
+
+WHAT IS INCLUDED
+- Veya-Remote.apk: install on your Android phone.
+- Veya-TV.apk: install on a compatible Android TV / Google TV.
+- Communication uses Bluetooth Classic RFCOMM. No Wi-Fi or internet connection is used for remote commands.
+
+FIRST-TIME TV SETUP
+1. Install Veya-TV.apk on the TV and open Veya TV.
+2. Turn on the TV's Bluetooth if it is off.
+3. When Android shows the Bluetooth discoverability prompt, allow it.
+4. In TV Settings > Accessibility, enable "Veya TV Remote Control". This permission is required for system navigation commands. The TV app has a button that opens Accessibility settings.
+5. Keep Veya TV open while pairing. The TV displays a six-digit one-time pairing code.
+6. On the phone, install and open Veya-Remote.apk.
+7. Tap Find TV, select the TV's Bluetooth device from the list, enter the six-digit code shown on TV, then tap Connect.
+8. Once connected, the TV receiver service continues as an ongoing foreground service. You can use the remote from the phone.
+
+IMPORTANT COMPATIBILITY NOTES
+- Both devices need Bluetooth Classic with Android RFCOMM support. A TV that exposes Bluetooth only for audio or BLE accessories may not work.
+- TV must allow third-party apps and must let the user enable the Veya accessibility service.
+- D-pad navigation (Up / Down / Left / Right / OK) uses Android Accessibility global D-pad actions added in Android 13 (API 33). On Android 12 or older TV software, these D-pad commands report unsupported.
+- Back, Home and the Power Menu use Android Accessibility global actions. Power Menu opens the TV's system power dialog; it does not force the TV to shut down.
+- Volume and Mute use the TV's Android AudioManager and may be limited by vendor firmware or external audio systems.
+- Keyboard sends text to the currently focused editable field using Accessibility ACTION_SET_TEXT. Apps that do not expose an editable field or reject ACTION_SET_TEXT will not accept text.
+- The Navigation tab sends directional commands from swipes; it is not a free-moving TV touchpad.
+- Bluetooth discoverability may expire after five minutes; reopen Veya TV and choose "Make TV discoverable again" if necessary.
+- The app-level six-digit code is separate from Android's own Bluetooth pairing. It protects the Veya app session but is not a replacement for Bluetooth's device security.
+
+BUILD STATUS
+The APKs are debug builds. A successful GitHub Actions build confirms compilation and packaging only. Real pairing and remote-control behavior still needs to be tested on the target TV and phone.

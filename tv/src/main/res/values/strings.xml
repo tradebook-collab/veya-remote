@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Veya TV</string>
+    <string name="accessibility_service_label">Veya TV Remote Control</string>
+    <string name="accessibility_description">Allows Veya Remote on your paired phone to control supported TV navigation, Home, Back, volume and text-entry actions.</string>
+</resources>

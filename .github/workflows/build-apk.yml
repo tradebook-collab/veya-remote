@@ -1,4 +1,4 @@
-name: Build Veya Remote APK
+name: Build Veya Remote and Veya TV APKs
 
 on:
   push:
@@ -19,8 +19,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # The action's default package list includes the removed "tools" package.
-      # Install only platform-tools here; install the required platform/build-tools below.
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -32,12 +30,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
+      - name: Build both APKs
         run: gradle --no-daemon assembleDebug
+
+      - name: Prepare installable APK files
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Veya-Remote.apk
+          cp tv/build/outputs/apk/debug/tv-debug.apk dist/Veya-TV.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VeyaRemote-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Veya-Remote-and-TV-APKs
+          path: dist/*.apk
           if-no-files-found: error
           retention-days: 14
