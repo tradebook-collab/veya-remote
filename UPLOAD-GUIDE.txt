@@ -1,0 +1,52 @@
+VEYA REMOTE — UPLOAD GUIDE (ANDROID PHONE)
+
+This folder contains an Android project and a GitHub Actions workflow.
+The repository already has README.md, so do not replace README.md.
+
+MAIN METHOD
+1. Extract VeyaRemoteProject.zip on your Android phone.
+2. Open https://github.com/tradebook-collab/veya-remote
+3. Tap Add file > Upload files.
+4. Select the extracted project files and folders, preserving their paths:
+   - app/
+   - .github/workflows/build-apk.yml
+   - build.gradle.kts
+   - settings.gradle.kts
+   - gradle.properties
+   - .gitignore
+5. Do not upload WORKFLOW-CONTENT.txt or UPLOAD-GUIDE.txt; they are helper files only.
+6. Commit the upload to the main branch.
+
+IMPORTANT ABOUT HIDDEN FOLDERS
+The .github folder is hidden on some Android file managers. Turn on “Show hidden files” before selecting it.
+The workflow must end up at exactly:
+.github/workflows/build-apk.yml
+
+IF YOUR PHONE CANNOT UPLOAD THE .github FOLDER
+1. Upload the other project files first (app/, build.gradle.kts, settings.gradle.kts, gradle.properties, .gitignore).
+2. In the GitHub repository, choose Add file > Create new file.
+3. For the filename, enter exactly: .github/workflows/build-apk.yml
+4. Open WORKFLOW-CONTENT.txt from the extracted project, copy all its text, paste it into the new GitHub file, and commit to main.
+
+BUILD APK
+1. Open the repository's Actions tab.
+2. Choose “Build Veya Remote APK”.
+3. Select “Run workflow” if no run has started automatically.
+4. Open the latest completed successful run and download the artifact named VeyaRemote-debug-apk.
+5. Extract the downloaded artifact ZIP. Install app-debug.apk on your Android phone.
+6. Allow “Install unknown apps” for the browser/file manager if Android asks.
+
+PAIR TV
+1. Turn Bluetooth on in both the phone and TV.
+2. Open Veya Remote, tap “Prepare Bluetooth connection”, and grant the requested permissions.
+3. Approve Android's discoverability prompt.
+4. On the TV, open Add accessory / Pair new device / Bluetooth keyboard or mouse, then search for “Veya Remote” or your phone's Bluetooth name.
+5. Select it and accept any pairing confirmation. Return to the app; it should show “Connected to TV”.
+6. Test arrow keys and OK first, then volume, mute, power, touchpad and keyboard.
+
+LIMITATIONS
+- This first build is Bluetooth HID only. It does not implement Wi-Fi remote protocols.
+- The phone must support Android's Bluetooth HID Device profile. Some phone firmware does not expose it.
+- The TV must accept Bluetooth keyboard/mouse HID devices. Bluetooth being switched on does not guarantee this.
+- Power, Home, Back, volume and mute mappings vary by TV; some may not work.
+- This is a debug APK for testing, not a Play Store release.
