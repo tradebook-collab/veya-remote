@@ -108,7 +108,7 @@ class MainActivity : Activity() {
         })
         val codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         pinInput = EditText(this).apply {
-            hint = "6-digit TV code"; textSize = 16f; singleLine = true
+            hint = "6-digit TV code"; textSize = 16f; setSingleLine(true)
             setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setPadding(dp(10), 0, dp(10), 0)

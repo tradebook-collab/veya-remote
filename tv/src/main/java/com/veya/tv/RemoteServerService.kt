@@ -88,7 +88,7 @@ class RemoteServerService : Service() {
             VeyaAccessibilityService.active?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
         }, 700)
 
-        while (running && !client.isClosed) {
+        while (running) {
             val line = input.readLine() ?: break
             val result = VeyaAccessibilityService.active?.executeRemoteCommand(line) ?: "ACCESSIBILITY_NOT_ENABLED"
             output.write("ACK|" + result.replace("\n", " ") + "\n")
