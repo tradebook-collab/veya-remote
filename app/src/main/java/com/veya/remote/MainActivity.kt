@@ -70,8 +70,29 @@ class MainActivity : Activity() {
         root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         showTab(0)
-        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN), 9)
+        requestBluetoothPermissionIfNeeded()
+    }
+
+    private fun requestBluetoothPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 9)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 9) {
+            status.text = if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                "Nearby devices permission granted — tap Prepare Bluetooth connection"
+            } else {
+                "Nearby devices permission is required for Bluetooth remote control"
+            }
         }
     }
 
@@ -122,6 +143,13 @@ class MainActivity : Activity() {
     }
 
     private fun prepareBluetooth() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestBluetoothPermissionIfNeeded()
+            status.text = "Allow Nearby devices permission, then tap Prepare again"
+            return
+        }
         val adapter = bt
         if (adapter == null) { status.text = "Bluetooth is not available on this phone"; return }
         if (!adapter.isEnabled) {
@@ -166,8 +194,8 @@ class MainActivity : Activity() {
     private fun sendCharacter(char: Char) {
         val c = char.lowercaseChar()
         val code = when (c) {
-            in 'a'..'z' -> 0x04 + c - 'a'
-            in '1'..'9' -> 0x1E + c - '1'
+            in 'a'..'z' -> 0x04 + (c.code - 'a'.code)
+            in '1'..'9' -> 0x1E + (c.code - '1'.code)
             '0' -> 0x27
             ' ' -> 0x2C
             '\n' -> 0x28
