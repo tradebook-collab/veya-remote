@@ -340,6 +340,29 @@ class MainActivity : Activity() {
                     connectButton.isEnabled = true
                     connectButton.text = "Connected"
                 }
+                // Keep reading command acknowledgements so the TV's Bluetooth
+                // output buffer cannot fill after repeated remote-button presses.
+                thread(name = "VeyaReadResponses") {
+                    try {
+                        while (true) {
+                            val reply = input.readLine() ?: break
+                            if (reply.startsWith("ACK|")) {
+                                runOnUiThread {
+                                    status.text = "Connected • " + reply.removePrefix("ACK|")
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // A closed RFCOMM socket is handled below.
+                    }
+                    if (socket?.isConnected != true) {
+                        closeConnection()
+                        runOnUiThread {
+                            status.text = "TV connection lost. Reconnect from Find TV."
+                            connectButton.text = "Connect"
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 try { candidate?.close() } catch (_: Exception) { }
                 runOnUiThread {

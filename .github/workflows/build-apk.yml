@@ -33,6 +33,14 @@ jobs:
       - name: Build both APKs
         run: gradle --no-daemon assembleDebug
 
+      - name: Verify APK signatures and archive integrity
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "$APKSIGNER" verify --verbose --print-certs tv/build/outputs/apk/debug/tv-debug.apk
+          unzip -t app/build/outputs/apk/debug/app-debug.apk >/dev/null
+          unzip -t tv/build/outputs/apk/debug/tv-debug.apk >/dev/null
+
       - name: Prepare installable APK files
         run: |
           mkdir -p dist
