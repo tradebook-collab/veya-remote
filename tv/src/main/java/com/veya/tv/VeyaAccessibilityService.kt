@@ -2,7 +2,6 @@ package com.veya.tv
 
 import android.accessibilityservice.AccessibilityService
 import android.media.AudioManager
-import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import android.view.View
@@ -29,10 +28,10 @@ class VeyaAccessibilityService : AccessibilityService() {
         val payload = if (separator >= 0) commandLine.substring(separator + 1) else ""
         return try {
             when (command) {
-                "UP" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_UP, View.FOCUS_UP)
-                "DOWN" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_DOWN, View.FOCUS_DOWN)
-                "LEFT" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_LEFT, View.FOCUS_LEFT)
-                "RIGHT" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_RIGHT, View.FOCUS_RIGHT)
+                "UP" -> dpad(View.FOCUS_UP)
+                "DOWN" -> dpad(View.FOCUS_DOWN)
+                "LEFT" -> dpad(View.FOCUS_LEFT)
+                "RIGHT" -> dpad(View.FOCUS_RIGHT)
                 "OK" -> pressFocusedItem()
                 "BACK" -> action(AccessibilityService.GLOBAL_ACTION_BACK)
                 "HOME" -> action(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -48,12 +47,8 @@ class VeyaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun dpad(globalAction: Int, focusDirection: Int): String {
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (performGlobalAction(globalAction)) return "OK"
-        }
-        return moveAccessibilityFocus(focusDirection)
-    }
+    private fun dpad(focusDirection: Int): String =
+        moveAccessibilityFocus(focusDirection)
 
     /*
      * Android 12 and older do not expose the global DPAD accessibility actions.
