@@ -147,12 +147,6 @@ class RemoteServerService : Service() {
         )
         updateNotification(if (controlsReady) "Phone connected — controls ready" else "Phone connected — Accessibility required")
 
-        Handler(Looper.getMainLooper()).postDelayed({
-            VeyaAccessibilityService.active?.performGlobalAction(
-                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
-            )
-        }, 300)
-
         while (running) {
             val line = input.readLine() ?: break
             val service = VeyaAccessibilityService.active
@@ -168,7 +162,7 @@ class RemoteServerService : Service() {
     private fun createPairToken(): String {
         val bytes = ByteArray(32)
         SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
+        return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
     private fun setState(connected: Boolean, message: String) {
