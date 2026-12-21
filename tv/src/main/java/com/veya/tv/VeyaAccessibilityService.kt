@@ -89,11 +89,11 @@ class VeyaAccessibilityService : AccessibilityService() {
 
     private fun pressFocusedItem(): String {
         val root = rootInActiveWindow ?: return "NO_ACTIVE_WINDOW"
-        var node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
             ?: findFocusedNode(root)
-        if (node == null) node = findFirstClickable(root)
-        var current = node
+            ?: return "NO_FOCUSED_ITEM"
+        var current: AccessibilityNodeInfo? = node
         while (current != null) {
             if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 return "OK"
@@ -118,16 +118,6 @@ class VeyaAccessibilityService : AccessibilityService() {
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             val found = findFirstFocusable(child)
-            if (found != null) return found
-        }
-        return null
-    }
-
-    private fun findFirstClickable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.isClickable && node.isVisibleToUser) return node
-        for (index in 0 until node.childCount) {
-            val child = node.getChild(index) ?: continue
-            val found = findFirstClickable(child)
             if (found != null) return found
         }
         return null
