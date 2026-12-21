@@ -9,8 +9,8 @@ android {
         applicationId = "com.veya.remote"
         minSdk = 28
         targetSdk = 32
-        versionCode = 4
-        versionName = "2.0"
+        versionCode = 5
+        versionName = "2.1"
     }
     signingConfigs {
         getByName("debug") {
