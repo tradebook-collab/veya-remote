@@ -168,14 +168,6 @@ class MainActivity : Activity() {
                     statusView.text = "Bluetooth Connect permission is required. Allow it in Veya TV app settings."
                 }
             }
-            203 -> {
-                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-                    requestDiscoverable()
-                } else {
-                    statusView.text = "Bluetooth receiver can still run. Turn on TV visibility in Bluetooth settings."
-                    openBluetoothSettings()
-                }
-            }
         }
     }
 
