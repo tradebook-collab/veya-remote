@@ -17,6 +17,7 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.security.SecureRandom
 import java.util.UUID
 import kotlin.concurrent.thread
 
@@ -35,7 +36,7 @@ class RemoteServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Waiting for phone pairing"))
+        startForeground(NOTIFICATION_ID, buildNotification("Starting Bluetooth receiver"))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -50,28 +51,32 @@ class RemoteServerService : Service() {
                 val adapter = BluetoothAdapter.getDefaultAdapter()
                     ?: throw IllegalStateException("Bluetooth adapter not found")
                 if (!adapter.isEnabled) throw IllegalStateException("Bluetooth is off")
+
                 val listener = adapter.listenUsingInsecureRfcommWithServiceRecord("Veya TV Remote", SERVICE_UUID)
                 serverSocket = listener
                 setState(false, "Bluetooth receiver ready — waiting for phone")
+                updateNotification("Waiting for phone")
+
                 while (running) {
                     val client = listener.accept()
                     clientSocket = client
                     try {
                         handleClient(client)
                     } catch (e: Exception) {
-                        if (running) {
-                            setState(false, "Bluetooth session ended: " + (e.message ?: "connection error"))
-                        }
+                        if (running) setState(false, "Bluetooth session ended: " + (e.message ?: "connection error"))
                     } finally {
                         try { client.close() } catch (_: Exception) { }
                         if (clientSocket === client) clientSocket = null
                     }
                 }
             } catch (e: SecurityException) {
-                setState(false, "Bluetooth permission missing")
+                setState(false, "Bluetooth permission missing — open Veya TV and grant Nearby devices")
+                updateNotification("Bluetooth permission required")
             } catch (e: Exception) {
-                if (running) setState(false, "Receiver error: " + (e.message ?: "Bluetooth error"))
-                running = false
+                if (running) {
+                    setState(false, "Receiver error: " + (e.message ?: "Bluetooth error"))
+                    updateNotification("Receiver stopped — reopen Veya TV")
+                }
             } finally {
                 try { serverSocket?.close() } catch (_: Exception) { }
                 serverSocket = null
@@ -83,35 +88,87 @@ class RemoteServerService : Service() {
     private fun handleClient(client: BluetoothSocket) {
         val input = BufferedReader(InputStreamReader(client.inputStream, Charsets.UTF_8))
         val output = BufferedWriter(OutputStreamWriter(client.outputStream, Charsets.UTF_8))
-        val expectedCode = getSharedPreferences("veya_tv", MODE_PRIVATE).getString("pair_code", "") ?: ""
+        val prefs = getSharedPreferences("veya_tv", MODE_PRIVATE)
         val first = input.readLine()
-        if (first == null) {
+        if (first.isNullOrBlank()) {
             output.write("NO|NO_HANDSHAKE\n")
             output.flush()
-            setState(false, "Phone connected but did not send pairing code")
+            setState(false, "Phone connected without a pairing request")
             return
         }
+
         val parts = first.split("|", limit = 2)
-        if (parts.size != 2 || parts[0] != "PAIR" || parts[1] != expectedCode) {
-            output.write("NO|CODE\n"); output.flush()
-            setState(false, "Incorrect pairing code was entered")
-            return
+        val command = parts.firstOrNull().orEmpty()
+        val value = parts.getOrNull(1).orEmpty()
+        val remoteAddress = try { client.remoteDevice.address } catch (_: Exception) { "" }
+        val token: String
+
+        when (command) {
+            "PAIR" -> {
+                val savedPin = prefs.getString("pair_code", "") ?: ""
+                if (value.length != 6 || value != savedPin) {
+                    output.write("NO|CODE\n")
+                    output.flush()
+                    setState(false, "Incorrect pairing code")
+                    return
+                }
+                token = createPairToken()
+                prefs.edit()
+                    .putString("trusted_phone_token", token)
+                    .putString("trusted_phone_address", remoteAddress)
+                    .apply()
+            }
+            "RESUME" -> {
+                val savedToken = prefs.getString("trusted_phone_token", "") ?: ""
+                val savedAddress = prefs.getString("trusted_phone_address", "") ?: ""
+                if (value.isBlank() || value != savedToken || remoteAddress.isBlank() || remoteAddress != savedAddress) {
+                    output.write("NO|REPAIR_REQUIRED\n")
+                    output.flush()
+                    setState(false, "Saved phone not recognized — pair again using the TV code")
+                    return
+                }
+                token = savedToken
+            }
+            else -> {
+                output.write("NO|UNKNOWN_REQUEST\n")
+                output.flush()
+                return
+            }
         }
-        output.write("OK|Veya TV\n"); output.flush()
-        setState(true, "Phone connected")
-        updateNotification("Phone connected")
+
+        val controlsReady = VeyaAccessibilityService.active != null
+        output.write("OK|Veya TV|$token|" + if (controlsReady) "READY\n" else "ACCESSIBILITY_OFF\n")
+        output.flush()
+
+        setState(
+            true,
+            if (controlsReady) "Phone connected — remote control ready"
+            else "Phone connected — enable Veya TV Remote Control in Accessibility settings"
+        )
+        updateNotification(if (controlsReady) "Phone connected — controls ready" else "Phone connected — Accessibility required")
+
         Handler(Looper.getMainLooper()).postDelayed({
-            VeyaAccessibilityService.active?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
-        }, 700)
+            VeyaAccessibilityService.active?.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+            )
+        }, 300)
 
         while (running) {
             val line = input.readLine() ?: break
-            val result = VeyaAccessibilityService.active?.executeRemoteCommand(line) ?: "ACCESSIBILITY_NOT_ENABLED"
-            output.write("ACK|" + result.replace("\n", " ") + "\n")
+            val service = VeyaAccessibilityService.active
+            val result = service?.executeRemoteCommand(line) ?: "ACCESSIBILITY_NOT_ENABLED"
+            output.write("ACK|" + result.replace("\n", " ").replace("\r", " ") + "\n")
             output.flush()
         }
-        setState(false, "Phone disconnected")
-        updateNotification("Waiting for phone pairing")
+
+        setState(false, "Phone disconnected — receiver still waiting")
+        updateNotification("Waiting for phone")
+    }
+
+    private fun createPairToken(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 
     private fun setState(connected: Boolean, message: String) {
