@@ -143,7 +143,7 @@ class BleHidController(private val context: Context, private val listener: Liste
         }
 
         override fun onDescriptorWriteRequest(d: BluetoothDevice, id: Int, desc: BluetoothGattDescriptor,
-            preparedWrite: Boolean, responseNeeded: Boolean, value: ByteArray) {
+            preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
             if (desc.uuid == CCCD) {
                 val isOn = value.size >= 2 && (value[0].toInt() and 1) == 1
                 val reportId = reportId(desc.characteristic) ?: -1
