@@ -27,7 +27,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("veya_tv", MODE_PRIVATE)
         val pin = (100000 + SecureRandom().nextInt(900000)).toString()
-        prefs.edit().putString("pair_code", pin).putBoolean("connected", false).apply()
+        prefs.edit()
+            .putString("pair_code", pin)
+            .putBoolean("connected", false)
+            .putString("connection_message", "Preparing Bluetooth receiver")
+            .apply()
         buildUi(pin)
         prepareBluetooth()
     }
@@ -96,9 +100,10 @@ class MainActivity : Activity() {
             return
         }
         val needed = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.BLUETOOTH_ADVERTISE)
+        if (Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
         if (needed.isNotEmpty()) {
             requestPermissions(needed.toTypedArray(), 201)
@@ -159,7 +164,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
         ) {
-            prepareBluetooth()
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_ADVERTISE), 203)
+            statusView.text = "Allow Bluetooth visibility permission, or enable TV visibility in Bluetooth settings."
             return
         }
         try {
@@ -178,9 +184,22 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 201) {
-            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) prepareBluetooth()
-            else statusView.text = "Allow Bluetooth Connect and Advertise permissions in TV App settings."
+        when (requestCode) {
+            201 -> {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    prepareBluetooth()
+                } else {
+                    statusView.text = "Bluetooth Connect permission is required. Allow it in Veya TV app settings."
+                }
+            }
+            203 -> {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    requestDiscoverable()
+                } else {
+                    statusView.text = "Bluetooth receiver can still run. Turn on TV visibility in Bluetooth settings."
+                    openBluetoothSettings()
+                }
+            }
         }
     }
 
@@ -197,7 +216,12 @@ class MainActivity : Activity() {
         super.onResume()
         updateAccessibilityStatus()
         val prefs = getSharedPreferences("veya_tv", MODE_PRIVATE)
-        if (prefs.getBoolean("connected", false)) statusView.text = "Phone connected. Use Veya Remote on your phone."
+        if (prefs.getBoolean("connected", false)) {
+            statusView.text = "Phone connected. Use Veya Remote on your phone."
+        } else {
+            val receiverMessage = prefs.getString("connection_message", "") ?: ""
+            if (receiverMessage.isNotBlank()) statusView.text = receiverMessage
+        }
     }
 
     private fun updateAccessibilityStatus() {
