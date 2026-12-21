@@ -111,7 +111,7 @@ class BluetoothHidController(
                     markConnected(pluggedDevice)
                 } else {
                     listener.onStatus("Bluetooth HID ready. On the TV, add this phone as a Bluetooth keyboard.")
-                    if (hasSavedHost()) reconnectSavedHost()
+                    reconnectSavedHost()
                 }
             } else {
                 connectedHost = null
