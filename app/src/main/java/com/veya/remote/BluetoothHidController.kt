@@ -68,7 +68,7 @@ class BluetoothHidController(
         override fun onReceive(receiverContext: Context?, intent: Intent?) {
             if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
 
-            val device: BluetoothDevice? = try {
+            val device = (try {
                 if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                 } else {
@@ -77,7 +77,7 @@ class BluetoothHidController(
                 }
             } catch (_: Exception) {
                 null
-            } ?: return
+            }) ?: return
 
             when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)) {
                 BluetoothDevice.BOND_BONDING -> {
