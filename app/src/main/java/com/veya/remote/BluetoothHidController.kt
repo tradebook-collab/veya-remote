@@ -330,7 +330,7 @@ class BluetoothHidController(
                     val address = Regex("\\[([0-9A-Fa-f:]{17})\\]").find(entry)?.groupValues?.get(1)
                     val state = address?.let { addr -> profile.getConnectionState(a.getRemoteDevice(addr)) }
                     "$entry HID-state=$state"
-                }.joinToString("\\n")
+                }.joinToString("\n")
             } catch (e: Exception) {
                 "HID connection states unavailable: " + (e.message ?: "error")
             }
@@ -338,14 +338,14 @@ class BluetoothHidController(
 
         return buildString {
             append("Phone Bluetooth: ").append(if (enabled) "ON" else "OFF")
-            append("\\nPhone name: ").append(deviceName)
-            append("\\nHID profile proxy: ").append(proxyStatus)
-            append("\\nHID app: ").append(registrationStatus)
-            append("\\nHID connected devices: ")
+            append("\nPhone name: ").append(deviceName)
+            append("\nHID profile proxy: ").append(proxyStatus)
+            append("\nHID app: ").append(registrationStatus)
+            append("\nHID connected devices: ")
             append(if (hidConnected.isEmpty()) "NONE" else hidConnected.joinToString())
-            append("\\nPaired devices: ")
+            append("\nPaired devices: ")
             append(if (bonded.isEmpty()) "NONE" else bonded.joinToString(" | "))
-            append("\\n").append(states)
+            append("\n").append(states)
         }
     }
 
