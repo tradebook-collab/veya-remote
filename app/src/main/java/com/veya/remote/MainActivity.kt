@@ -2,6 +2,7 @@ package com.veya.remote
 
 import android.Manifest
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -9,30 +10,27 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.*
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import kotlin.math.abs
 
-class MainActivity : Activity(), BluetoothHidController.Listener {
-    private lateinit var controller: BluetoothHidController
+class MainActivity : Activity(), BleHidController.Listener {
+    private lateinit var controller: BleHidController
     private lateinit var status: TextView
-    private lateinit var pairingCard: LinearLayout
-    private lateinit var discoverButton: Button
-    private lateinit var reconnectButton: Button
-    private lateinit var forgetButton: Button
-    private lateinit var closePairingButton: Button
-    private lateinit var collapsedBar: LinearLayout
-    private lateinit var collapsedText: TextView
+    private lateinit var connectButton: Button
     private lateinit var content: LinearLayout
     private lateinit var keyboardInput: EditText
-    private var hidStarted = false
+    private var started = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        controller = BluetoothHidController(this, this)
+        controller = BleHidController(this, this)
         buildUi()
-        requestHidPermissionsAndStart()
+        requestPermissionsAndStart()
     }
 
     private fun buildUi() {
@@ -42,92 +40,61 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
             setBackgroundColor(Color.rgb(13, 18, 28))
         }
         root.addView(TextView(this).apply {
-            text = "VEYA"; textSize = 13f; letterSpacing = .25f
-            setTextColor(Color.rgb(88, 207, 231)); setTypeface(null, 1)
+            text = "VEYA REMOTE"
+            textSize = 13f
+            letterSpacing = .22f
+            setTextColor(Color.rgb(93, 203, 229))
+            setTypeface(null, 1)
         })
         root.addView(TextView(this).apply {
-            text = "Remote"; textSize = 27f; setTextColor(Color.WHITE); setPadding(0, 0, 0, dp(2))
+            text = "Bluetooth BLE Remote"
+            textSize = 25f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(3), 0, dp(4))
         })
         status = TextView(this).apply {
-            text = "Preparing Bluetooth HID…"; textSize = 13f
-            maxLines = 12
+            text = "Checking Bluetooth LE support…"
+            textSize = 13f
+            maxLines = 8
             setTextIsSelectable(true)
-            setTextColor(Color.rgb(175, 190, 208)); setPadding(0, dp(5), 0, dp(12))
+            setTextColor(Color.rgb(190, 204, 220))
+            setPadding(0, dp(6), 0, dp(12))
         }
         root.addView(status)
 
-        pairingCard = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = rounded(Color.rgb(27, 37, 52), dp(14))
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(TextView(this).apply {
-            text = "PAIR WITH YOUR MI TV"; textSize = 11f; setTypeface(null, 1)
+        card.addView(TextView(this).apply {
+            text = "CONNECT YOUR MI TV"
+            textSize = 11f
+            setTypeface(null, 1)
             setTextColor(Color.rgb(117, 204, 224))
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        closePairingButton = actionButton("Close") { collapsePairingPanel() }.apply {
-            visibility = View.GONE
-            textSize = 12f
-        }
-        header.addView(closePairingButton, LinearLayout.LayoutParams(dp(72), dp(34)))
-        pairingCard.addView(header)
-
-        pairingCard.addView(TextView(this).apply {
-            text = "1. Tap Make discoverable below.\n2. On your Mi TV, open Settings → Remotes & Accessories → Add accessory.\n3. Select your phone (it may appear as POCO M3) and confirm pairing."
+        })
+        card.addView(TextView(this).apply {
+            text = "1. Keep Veya open and tap Start / Reconnect.\n" +
+                "2. On the TV, open Settings → Remotes & Accessories → Add accessory.\n" +
+                "3. Select the phone (it may appear as POCO M3) and confirm pairing.\n" +
+                "4. After pairing, return here. The TV should connect as a Bluetooth HID device."
             textSize = 13f
             setTextColor(Color.rgb(194, 207, 222))
             setPadding(0, dp(8), 0, dp(10))
         })
-
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        discoverButton = actionButton("Make discoverable") { makeDiscoverable() }
-        buttons.addView(discoverButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(6) })
-        reconnectButton = actionButton("Reconnect") { controller.reconnectSavedHost() }
-        buttons.addView(reconnectButton, LinearLayout.LayoutParams(0, dp(46), 1f))
-        pairingCard.addView(buttons)
-
-        pairingCard.addView(
-            actionButton("Check Bluetooth status") {
-                status.text = controller.diagnoseBluetooth()
-            },
-            LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(7) }
-        )
-
-        forgetButton = actionButton("Forget saved TV") { controller.forgetSavedHost() }.apply {
-            visibility = View.GONE
-        }
-        pairingCard.addView(forgetButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(6) })
-        root.addView(pairingCard)
-
-        collapsedBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(5), dp(6), dp(5))
-            background = rounded(Color.rgb(27, 37, 52), dp(12))
-            visibility = View.GONE
-        }
-        collapsedText = TextView(this).apply {
-            text = "Connected to TV"; textSize = 13f
-            setTextColor(Color.rgb(113, 220, 157))
-        }
-        collapsedBar.addView(collapsedText, LinearLayout.LayoutParams(0, dp(38), 1f))
-        collapsedBar.addView(actionButton("Show") { expandPairingPanel() },
-            LinearLayout.LayoutParams(dp(76), dp(38)))
-        root.addView(collapsedBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        connectButton = actionButton("Start / Reconnect") { startOrReconnect() }
+        card.addView(connectButton, LinearLayout.LayoutParams(-1, dp(48)))
+        card.addView(actionButton("Bluetooth compatibility check") {
+            status.text = controller.diagnostics()
+        }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(7) })
+        root.addView(card)
 
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(8))
+            setPadding(0, dp(12), 0, dp(7))
         }
-        listOf("Remote", "Navigation", "Keyboard").forEach { label ->
-            tabs.addView(actionButton(label) { showTab(label) },
+        listOf("Remote", "Navigation", "Keyboard").forEach { tab ->
+            tabs.addView(actionButton(tab) { showTab(tab) },
                 LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(5) })
         }
         root.addView(tabs)
@@ -143,47 +110,53 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
         showTab("Remote")
     }
 
-    private fun requestHidPermissionsAndStart() {
+    private fun requestPermissionsAndStart() {
         if (Build.VERSION.SDK_INT >= 31) {
             val missing = arrayOf(
                 Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.BLUETOOTH_ADVERTISE
             ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) {
-                requestPermissions(missing.toTypedArray(), 100)
+                requestPermissions(missing.toTypedArray(), 410)
                 return
             }
         }
-        startHid()
+        startBluetoothRemote()
     }
 
-    private fun startHid() {
-        if (hidStarted) return
-        val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+    private fun startBluetoothRemote() {
+        if (started) return
+        val adapter = BluetoothAdapter.getDefaultAdapter()
         if (adapter == null) {
-            status.text = "This phone does not have Bluetooth hardware."
+            status.text = "Bluetooth hardware is not available."
             return
         }
         if (!adapter.isEnabled) {
-            status.text = "Turn on Bluetooth, then return to Veya Remote."
+            status.text = "Turn Bluetooth on, then return to Veya Remote."
             try {
-                startActivityForResult(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE), 101)
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), 411)
             } catch (_: Exception) {
-                status.text = "Turn on Bluetooth in phone Settings, then tap Start HID."
+                status.text = "Turn on Bluetooth in Android Settings, then tap Start / Reconnect."
             }
             return
         }
-        hidStarted = true
+        started = true
         controller.start()
     }
 
-    private fun makeDiscoverable() {
-        if (!hidStarted) {
-            requestHidPermissionsAndStart()
-            status.text = "Starting HID profile. Tap Make discoverable again when ready."
-            return
+    private fun startOrReconnect() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val missing = arrayOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_ADVERTISE
+            ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            if (missing.isNotEmpty()) {
+                requestPermissions(missing.toTypedArray(), 410)
+                return
+            }
         }
-        controller.makeDiscoverable(this)
+        if (!started) startBluetoothRemote() else controller.reconnect()
     }
 
     override fun onRequestPermissionsResult(
@@ -192,57 +165,38 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 100) {
+        if (requestCode == 410) {
             if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-                startHid()
+                startBluetoothRemote()
             } else {
-                status.text = "Nearby devices permission is required for Bluetooth HID. Allow it in App settings."
+                status.text = "Nearby devices permissions are required. Allow Bluetooth Connect and Advertise, then retry."
             }
         }
     }
 
+    @Deprecated("Deprecated by Android API; retained for Android 12")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 101) {
+        if (requestCode == 411) {
             if (resultCode == RESULT_OK) {
-                hidStarted = false
-                startHid()
-            } else {
-                status.text = "Bluetooth is still off. Turn it on and try again."
-            }
-        } else if (requestCode == BluetoothHidController.REQUEST_DISCOVERABLE) {
-            status.text = if (resultCode > 0) {
-                "Phone is discoverable. On the TV, open Bluetooth settings and choose Add accessory."
-            } else {
-                "Discoverability was not allowed. Use phone Bluetooth settings to make the phone visible."
-            }
+                started = false
+                startBluetoothRemote()
+            } else status.text = "Bluetooth is still off. Turn it on and retry."
         }
     }
 
     override fun onStatus(message: String) {
-        if (::status.isInitialized) status.text = message
+        runOnUiThread { status.text = message }
     }
 
-    override fun onRegistered(registered: Boolean) {
-        if (::status.isInitialized && !registered) {
-            reconnectButton.isEnabled = false
-        } else if (::reconnectButton.isInitialized) {
-            reconnectButton.isEnabled = true
-        }
-    }
-
-    override fun onConnectionChanged(connected: Boolean, hostName: String) {
+    override fun onConnectionChanged(connected: Boolean, deviceName: String) {
         runOnUiThread {
             if (connected) {
-                val name = hostName.ifBlank { "Mi TV" }
-                collapsedText.text = "Connected • $name"
-                forgetButton.visibility = View.VISIBLE
-                closePairingButton.visibility = View.VISIBLE
-                reconnectButton.isEnabled = true
+                status.text = "Connected to " + deviceName + " • BLE HID ready."
+                connectButton.text = "Connected • Reconnect"
             } else {
-                closePairingButton.visibility = View.GONE
-                pairingCard.visibility = View.VISIBLE
-                collapsedBar.visibility = View.GONE
+                status.text = "TV disconnected. Veya will advertise again for a saved TV."
+                connectButton.text = "Reconnect"
             }
         }
     }
@@ -251,76 +205,93 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
         content.removeAllViews()
         when (tab) {
             "Remote" -> {
-                addRow("POWER MENU", "MUTE") { send(if (it == 0) "POWER_MENU" else "MUTE") }
+                addRow("POWER", "MUTE") { send(if (it == 0) "POWER" else "MUTE") }
                 addRow("VOL −", "VOL +") { send(if (it == 0) "VOL_DOWN" else "VOL_UP") }
                 addDpad()
                 addRow("BACK", "HOME") { send(if (it == 0) "BACK" else "HOME") }
+                addRow("PLAY / PAUSE", "MENU") { send(if (it == 0) "PLAY_PAUSE" else "MENU") }
             }
             "Navigation" -> {
                 content.addView(TextView(this).apply {
-                    text = "Navigation Pad"; textSize = 20f; setTextColor(Color.WHITE)
-                    gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(14))
+                    text = "Navigation Pad"
+                    textSize = 20f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(12), 0, dp(14))
                 })
                 val pad = TextView(this).apply {
                     text = "Swipe in any direction\n\nTap to select"
-                    gravity = Gravity.CENTER; textSize = 17f
+                    gravity = Gravity.CENTER
+                    textSize = 17f
                     setTextColor(Color.rgb(205, 220, 235))
                     background = rounded(Color.rgb(28, 42, 60), dp(22))
-                    setOnTouchListener(object : View.OnTouchListener {
-                        var downX = 0f
-                        var downY = 0f
-                        override fun onTouch(v: View, e: MotionEvent): Boolean {
-                            when (e.action) {
-                                MotionEvent.ACTION_DOWN -> {
-                                    downX = e.x
-                                    downY = e.y
-                                    return true
-                                }
-                                MotionEvent.ACTION_UP -> {
-                                    val dx = e.x - downX
-                                    val dy = e.y - downY
-                                    if (abs(dx) < dp(28) && abs(dy) < dp(28)) send("OK")
-                                    else if (abs(dx) > abs(dy)) send(if (dx > 0) "RIGHT" else "LEFT")
-                                    else send(if (dy > 0) "DOWN" else "UP")
-                                    return true
-                                }
+                    setOnTouchListener { _, event ->
+                        when (event.action) {
+                            MotionEvent.ACTION_DOWN -> {
+                                touchDownX = event.x
+                                touchDownY = event.y
+                                true
                             }
-                            return true
+                            MotionEvent.ACTION_UP -> {
+                                val dx = event.x - touchDownX
+                                val dy = event.y - touchDownY
+                                if (abs(dx) < dp(28) && abs(dy) < dp(28)) send("OK")
+                                else if (abs(dx) > abs(dy)) send(if (dx > 0) "RIGHT" else "LEFT")
+                                else send(if (dy > 0) "DOWN" else "UP")
+                                true
+                            }
+                            else -> true
                         }
-                    })
+                    }
                 }
                 content.addView(pad, LinearLayout.LayoutParams(-1, dp(245)).apply {
-                    leftMargin = dp(10); rightMargin = dp(10); bottomMargin = dp(12)
+                    leftMargin = dp(10)
+                    rightMargin = dp(10)
+                    bottomMargin = dp(12)
                 })
                 addRow("BACK", "HOME") { send(if (it == 0) "BACK" else "HOME") }
             }
             else -> {
                 content.addView(TextView(this).apply {
-                    text = "Send text to the active TV text field"; textSize = 15f
-                    setTextColor(Color.rgb(194, 207, 222)); setPadding(0, dp(18), 0, dp(12))
+                    text = "Type in the active TV text field"
+                    textSize = 15f
+                    setTextColor(Color.rgb(194, 207, 222))
+                    setPadding(0, dp(18), 0, dp(12))
                 })
                 keyboardInput = EditText(this).apply {
-                    hint = "Type here"; textSize = 17f; minLines = 3; gravity = Gravity.TOP
-                    setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+                    hint = "Type in English"
+                    textSize = 17f
+                    minLines = 3
+                    gravity = Gravity.TOP
+                    setTextColor(Color.WHITE)
+                    setHintTextColor(Color.GRAY)
                     background = rounded(Color.rgb(27, 37, 52), dp(12))
                     setPadding(dp(12), dp(12), dp(12), dp(12))
                     imeOptions = EditorInfo.IME_ACTION_SEND
                 }
                 content.addView(keyboardInput, LinearLayout.LayoutParams(-1, dp(120)).apply {
-                    leftMargin = dp(8); rightMargin = dp(8)
+                    leftMargin = dp(8)
+                    rightMargin = dp(8)
                 })
                 content.addView(actionButton("SEND TEXT TO TV") {
                     controller.sendText(keyboardInput.text.toString())
                 }, LinearLayout.LayoutParams(-1, dp(50)).apply {
-                    leftMargin = dp(8); rightMargin = dp(8); topMargin = dp(10)
+                    leftMargin = dp(8)
+                    rightMargin = dp(8)
+                    topMargin = dp(10)
                 })
                 content.addView(TextView(this).apply {
-                    text = "Text is sent as standard Bluetooth keyboard input. Keep the TV text field focused."
-                    textSize = 12f; setTextColor(Color.GRAY); setPadding(dp(8), dp(12), dp(8), 0)
+                    text = "Standard Bluetooth keyboard input. Keep a TV text field focused. This test build supports basic English / US keyboard characters."
+                    textSize = 12f
+                    setTextColor(Color.GRAY)
+                    setPadding(dp(8), dp(12), dp(8), 0)
                 })
             }
         }
     }
+
+    private var touchDownX = 0f
+    private var touchDownY = 0f
 
     private fun send(command: String) = controller.sendCommand(command)
 
@@ -329,9 +300,9 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        fun line(vararg cells: String) {
+        fun line(vararg labels: String) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
-            cells.forEach { label ->
+            labels.forEach { label ->
                 row.addView(actionButton(label) {
                     send(when (label) {
                         "↑" -> "UP"
@@ -363,22 +334,13 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
         content.addView(row, LinearLayout.LayoutParams(-1, dp(64)))
     }
 
-    private fun collapsePairingPanel() {
-        pairingCard.visibility = View.GONE
-        collapsedBar.visibility = View.VISIBLE
-    }
-
-    private fun expandPairingPanel() {
-        pairingCard.visibility = View.VISIBLE
-        collapsedBar.visibility = View.GONE
-    }
-
-    private fun actionButton(label: String, action: () -> Unit): Button =
+    private fun actionButton(label: String, action: () -> Unit) =
         Button(this).apply {
             text = label
             isAllCaps = false
             textSize = 13f
             setTextColor(Color.WHITE)
+            minHeight = dp(42)
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(38, 57, 79))
             setOnClickListener { action() }
         }
@@ -389,7 +351,7 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
             cornerRadius = radius.toFloat()
         }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         controller.close()
