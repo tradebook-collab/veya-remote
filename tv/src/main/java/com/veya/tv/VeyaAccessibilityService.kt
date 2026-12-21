@@ -69,7 +69,6 @@ class VeyaAccessibilityService : AccessibilityService() {
 
         val next = focused?.focusSearch(direction)
         if (next != null && next.isVisibleToUser) {
-            try { next.performAction(AccessibilityNodeInfo.ACTION_SHOW_ON_SCREEN) } catch (_: Exception) { }
             val moved = next.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
                 next.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
             if (moved) return "FOCUS_MOVED"
