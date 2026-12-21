@@ -43,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var scanButton: Button
     private lateinit var connectButton: Button
+    private lateinit var reconnectButton: Button
+    private lateinit var forgetButton: Button
     private lateinit var pairingCard: LinearLayout
     private lateinit var closePairingButton: Button
     private lateinit var collapsedConnectionBar: LinearLayout
@@ -135,6 +137,20 @@ class MainActivity : Activity() {
         pairingCard.addView(codeRow)
         scanButton = actionButton("Find TV") { startScan() }
         pairingCard.addView(scanButton, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+
+        val savedActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        reconnectButton = actionButton("Reconnect saved TV") { reconnectSavedTv() }
+        forgetButton = actionButton("Forget") { forgetSavedTv() }
+        val savedTvAvailable = hasSavedTv()
+        reconnectButton.visibility = if (savedTvAvailable) View.VISIBLE else View.GONE
+        forgetButton.visibility = if (savedTvAvailable) View.VISIBLE else View.GONE
+        savedActions.addView(reconnectButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(6) })
+        savedActions.addView(forgetButton, LinearLayout.LayoutParams(dp(82), dp(42)))
+        pairingCard.addView(savedActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+
         deviceList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pairingCard.addView(deviceList)
         root.addView(pairingCard)
@@ -347,9 +363,8 @@ class MainActivity : Activity() {
     }
 
     private fun connectSelectedDevice() {
-        val a = adapter ?: return
         val device = selectedDevice ?: run {
-            status.text = "First tap Find TV and select the TV from the device list."
+            status.text = "First tap Find TV and select your TV from the device list."
             return
         }
         val pin = pinInput.text.toString().trim()
@@ -357,10 +372,57 @@ class MainActivity : Activity() {
             pinInput.error = "Enter the 6-digit code shown on TV"
             return
         }
-        if (!hasBluetoothPermission()) { requestBluetoothPermissions(); return }
+        connectToDevice(device, pin, null, false)
+    }
+
+    private fun reconnectSavedTv() {
+        val prefs = getSharedPreferences("veya_remote_pairing", MODE_PRIVATE)
+        val address = prefs.getString("saved_tv_address", null)
+        val token = prefs.getString("saved_tv_token", null)
+        if (address.isNullOrBlank() || token.isNullOrBlank()) {
+            status.text = "No saved TV. Find your TV and pair with its code first."
+            return
+        }
+        val a = adapter
+        if (a == null) {
+            status.text = "This phone does not have Bluetooth."
+            return
+        }
+        if (!hasBluetoothPermission()) {
+            requestBluetoothPermissions()
+            return
+        }
+        try {
+            if (!a.isEnabled) {
+                status.text = "Turn on Bluetooth, then tap Reconnect saved TV."
+                startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), 101)
+                return
+            }
+            val device = a.getRemoteDevice(address)
+            selectedDevice = device
+            connectToDevice(device, null, token, true)
+        } catch (e: Exception) {
+            status.text = "Could not open saved TV: " + (e.message ?: "Bluetooth error")
+        }
+    }
+
+    private fun connectToDevice(
+        device: BluetoothDevice,
+        pin: String?,
+        resumeToken: String?,
+        isResume: Boolean
+    ) {
+        val a = adapter ?: return
+        if (!hasBluetoothPermission()) {
+            requestBluetoothPermissions()
+            return
+        }
         try { if (a.isDiscovering) a.cancelDiscovery() } catch (_: Exception) { }
+
         connectButton.isEnabled = false
-        status.text = "Connecting to " + safeName(device) + "…"
+        reconnectButton.isEnabled = false
+        status.text = if (isResume) "Reconnecting to " + safeName(device) + "…" else "Connecting to " + safeName(device) + "…"
+
         thread(name = "VeyaBluetoothConnect") {
             var candidate: BluetoothSocket? = null
             try {
@@ -368,40 +430,78 @@ class MainActivity : Activity() {
                 candidate.connect()
                 val out = OutputStreamWriter(candidate.outputStream, Charsets.UTF_8)
                 val input = BufferedReader(InputStreamReader(candidate.inputStream, Charsets.UTF_8))
-                out.write("PAIR|$pin\n"); out.flush()
+                val request = if (isResume) "RESUME|$resumeToken\\n" else "PAIR|$pin\\n"
+                out.write(request)
+                out.flush()
+
                 val response = input.readLine() ?: throw IllegalStateException("TV closed the connection.")
-                if (!response.startsWith("OK|")) throw IllegalStateException(
-                    if (response == "NO|CODE") "Code incorrect. Check the number shown on TV."
-                    else "TV did not accept pairing: " + response
-                )
-                socket = candidate; writer = out; reader = input
+                val responseParts = response.split("|")
+                if (responseParts.firstOrNull() != "OK") {
+                    val message = when (response) {
+                        "NO|CODE" -> "Code incorrect. Check the number shown on TV."
+                        "NO|REPAIR_REQUIRED" -> "Saved pairing was reset on TV. Find TV and pair again with the displayed code."
+                        else -> "TV did not accept pairing: " + response
+                    }
+                    throw IllegalStateException(message)
+                }
+
+                val savedToken = responseParts.getOrNull(2)
+                    ?: throw IllegalStateException("TV app is older than the phone app. Update Veya TV first.")
+                if (savedToken.length < 32) throw IllegalStateException("TV returned an invalid secure pairing token.")
+
+                val ready = responseParts.getOrNull(3) == "READY"
+                val connectedSocket = candidate
+                socket = connectedSocket
+                writer = out
+                reader = input
+
+                getSharedPreferences("veya_remote_pairing", MODE_PRIVATE).edit()
+                    .putString("saved_tv_address", device.address)
+                    .putString("saved_tv_token", savedToken)
+                    .putString("saved_tv_name", safeName(device))
+                    .apply()
+
                 runOnUiThread {
-                    status.text = "Connected to " + safeName(device)
+                    val deviceName = safeName(device)
+                    status.text = if (ready) {
+                        "Connected to " + deviceName + " • remote ready"
+                    } else {
+                        "Connected to " + deviceName + " • enable Accessibility on TV"
+                    }
                     connectButton.isEnabled = true
                     connectButton.text = "Connected"
+                    reconnectButton.isEnabled = true
+                    reconnectButton.visibility = View.VISIBLE
+                    forgetButton.visibility = View.VISIBLE
                     closePairingButton.visibility = View.VISIBLE
-                    collapsedConnectionText.text = "Connected to " + safeName(device)
+                    collapsedConnectionText.text = if (ready) "Connected • " + deviceName else "Connected • TV controls need Accessibility"
+                    if (isResume) collapsePairingPanel()
                 }
-                // Keep reading command acknowledgements so the TV's Bluetooth
-                // output buffer cannot fill after repeated remote-button presses.
+
                 thread(name = "VeyaReadResponses") {
                     try {
                         while (true) {
                             val reply = input.readLine() ?: break
                             if (reply.startsWith("ACK|")) {
+                                val result = reply.removePrefix("ACK|")
                                 runOnUiThread {
-                                    status.text = "Connected • " + reply.removePrefix("ACK|")
+                                    status.text = when (result) {
+                                        "ACCESSIBILITY_NOT_ENABLED" -> "Connected, but TV Accessibility service is not running."
+                                        "NO_ACTIVE_WINDOW" -> "Connected • TV has no active accessibility window."
+                                        else -> "Connected • " + result
+                                    }
                                 }
                             }
                         }
                     } catch (_: Exception) {
-                        // A closed RFCOMM socket is handled below.
+                        // Process the remote socket close below.
                     }
-                    if (socket?.isConnected != true) {
+                    if (socket === connectedSocket) {
                         closeConnection()
                         runOnUiThread {
-                            status.text = "TV connection lost. Reconnect from Find TV."
+                            status.text = "TV connection lost. Tap Reconnect saved TV."
                             connectButton.text = "Connect"
+                            reconnectButton.isEnabled = true
                             closePairingButton.visibility = View.GONE
                             pairingCard.visibility = View.VISIBLE
                             collapsedConnectionBar.visibility = View.GONE
@@ -411,12 +511,32 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 try { candidate?.close() } catch (_: Exception) { }
                 runOnUiThread {
-                    status.text = "Connection failed: " + (e.message ?: "Bluetooth error") + ". Keep Veya TV open and retry."
+                    status.text = "Connection failed: " + (e.message ?: "Bluetooth error")
                     connectButton.isEnabled = true
                     connectButton.text = "Connect"
+                    reconnectButton.isEnabled = true
                 }
             }
         }
+    }
+
+    private fun hasSavedTv(): Boolean {
+        val prefs = getSharedPreferences("veya_remote_pairing", MODE_PRIVATE)
+        return !prefs.getString("saved_tv_address", null).isNullOrBlank() &&
+            !prefs.getString("saved_tv_token", null).isNullOrBlank()
+    }
+
+    private fun forgetSavedTv() {
+        getSharedPreferences("veya_remote_pairing", MODE_PRIVATE).edit().clear().apply()
+        closeConnection()
+        reconnectButton.visibility = View.GONE
+        forgetButton.visibility = View.GONE
+        closePairingButton.visibility = View.GONE
+        pairingCard.visibility = View.VISIBLE
+        collapsedConnectionBar.visibility = View.GONE
+        connectButton.text = "Connect"
+        connectButton.isEnabled = true
+        status.text = "Saved TV forgotten. Find TV and pair again."
     }
 
     private fun safeName(device: BluetoothDevice): String =
@@ -435,7 +555,9 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 closeConnection()
                 runOnUiThread {
-                    status.text = "TV connection lost. Reconnect from Find TV."
+                    status.text = "TV connection lost. Tap Reconnect saved TV."
+                    connectButton.text = "Connect"
+                    reconnectButton.isEnabled = true
                     closePairingButton.visibility = View.GONE
                     pairingCard.visibility = View.VISIBLE
                     collapsedConnectionBar.visibility = View.GONE
