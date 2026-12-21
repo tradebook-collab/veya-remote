@@ -52,12 +52,20 @@ class RemoteServerService : Service() {
                 if (!adapter.isEnabled) throw IllegalStateException("Bluetooth is off")
                 val listener = adapter.listenUsingInsecureRfcommWithServiceRecord("Veya TV Remote", SERVICE_UUID)
                 serverSocket = listener
+                setState(false, "Bluetooth receiver ready — waiting for phone")
                 while (running) {
                     val client = listener.accept()
                     clientSocket = client
-                    handleClient(client)
-                    try { client.close() } catch (_: Exception) { }
-                    clientSocket = null
+                    try {
+                        handleClient(client)
+                    } catch (e: Exception) {
+                        if (running) {
+                            setState(false, "Bluetooth session ended: " + (e.message ?: "connection error"))
+                        }
+                    } finally {
+                        try { client.close() } catch (_: Exception) { }
+                        if (clientSocket === client) clientSocket = null
+                    }
                 }
             } catch (e: SecurityException) {
                 setState(false, "Bluetooth permission missing")
@@ -73,8 +81,15 @@ class RemoteServerService : Service() {
     private fun handleClient(client: BluetoothSocket) {
         val input = BufferedReader(InputStreamReader(client.inputStream, Charsets.UTF_8))
         val output = BufferedWriter(OutputStreamWriter(client.outputStream, Charsets.UTF_8))
+        client.soTimeout = 15000
         val expectedCode = getSharedPreferences("veya_tv", MODE_PRIVATE).getString("pair_code", "") ?: ""
-        val first = input.readLine() ?: return
+        val first = input.readLine()
+        if (first == null) {
+            output.write("NO|NO_HANDSHAKE\\n")
+            output.flush()
+            setState(false, "Phone connected but did not send pairing code")
+            return
+        }
         val parts = first.split("|", limit = 2)
         if (parts.size != 2 || parts[0] != "PAIR" || parts[1] != expectedCode) {
             output.write("NO|CODE\n"); output.flush()
@@ -82,6 +97,7 @@ class RemoteServerService : Service() {
             return
         }
         output.write("OK|Veya TV\n"); output.flush()
+        client.soTimeout = 0
         setState(true, "Phone connected")
         updateNotification("Phone connected")
         Handler(Looper.getMainLooper()).postDelayed({
