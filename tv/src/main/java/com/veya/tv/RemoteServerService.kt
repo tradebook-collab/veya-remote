@@ -81,11 +81,10 @@ class RemoteServerService : Service() {
     private fun handleClient(client: BluetoothSocket) {
         val input = BufferedReader(InputStreamReader(client.inputStream, Charsets.UTF_8))
         val output = BufferedWriter(OutputStreamWriter(client.outputStream, Charsets.UTF_8))
-        client.soTimeout = 15000
         val expectedCode = getSharedPreferences("veya_tv", MODE_PRIVATE).getString("pair_code", "") ?: ""
         val first = input.readLine()
         if (first == null) {
-            output.write("NO|NO_HANDSHAKE\\n")
+            output.write("NO|NO_HANDSHAKE\n")
             output.flush()
             setState(false, "Phone connected but did not send pairing code")
             return
@@ -97,7 +96,6 @@ class RemoteServerService : Service() {
             return
         }
         output.write("OK|Veya TV\n"); output.flush()
-        client.soTimeout = 0
         setState(true, "Phone connected")
         updateNotification("Phone connected")
         Handler(Looper.getMainLooper()).postDelayed({
