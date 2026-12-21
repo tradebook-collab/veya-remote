@@ -26,6 +26,12 @@ class BleHidController(private val context: Context, private val listener: Liste
         private val MODE = uuid16(0x2A4E)
         private val BOOT_IN = uuid16(0x2A22)
         private val BOOT_OUT = uuid16(0x2A32)
+        private val BATTERY_SERVICE = uuid16(0x180F)
+        private val BATTERY_LEVEL = uuid16(0x2A19)
+        private val DEVICE_INFO_SERVICE = uuid16(0x180A)
+        private val MANUFACTURER_NAME = uuid16(0x2A29)
+        private val MODEL_NUMBER = uuid16(0x2A24)
+        private val PNP_ID = uuid16(0x2A50)
         private val CCCD = uuid16(0x2902)
         private val REF = uuid16(0x2908)
         private val HID_INFO_VALUE = byteArrayOf(0x11, 0x01, 0x00, 0x02)
@@ -48,11 +54,14 @@ class BleHidController(private val context: Context, private val listener: Liste
     private var server: BluetoothGattServer? = null
     private var advertiser: BluetoothLeAdvertiser? = null
     private var serviceReady = false
+    private var servicesToAdd: List<BluetoothGattService> = emptyList()
+    private var serviceAddIndex = 0
     private var advertising = false
     private var peer: BluetoothDevice? = null
     private var keyboard: BluetoothGattCharacteristic? = null
     private var consumer: BluetoothGattCharacteristic? = null
     private var bootInput: BluetoothGattCharacteristic? = null
+    private var keyboardOutput: BluetoothGattCharacteristic? = null
     private var protocolMode = true
     private val enabled = ConcurrentHashMap<String, Boolean>()
 
@@ -79,11 +88,15 @@ class BleHidController(private val context: Context, private val listener: Liste
 
     private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            if (service.uuid != HID) return
-            if (status == BluetoothGatt.GATT_SUCCESS) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                listener.onStatus("GATT service registration failed for " + service.uuid + ": " + status)
+                return
+            }
+            serviceAddIndex++
+            if (serviceAddIndex >= servicesToAdd.size) {
                 serviceReady = true
                 advertise()
-            } else listener.onStatus("HID service registration failed: GATT " + status)
+            } else addNextService()
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
@@ -107,6 +120,7 @@ class BleHidController(private val context: Context, private val listener: Liste
                 c.uuid == MAP -> MAP_VALUE
                 c.uuid == MODE -> byteArrayOf(if (protocolMode) 1 else 0)
                 c.uuid == REPORT && c === consumer -> byteArrayOf(0, 0)
+                c.uuid == REPORT && c === keyboardOutput -> byteArrayOf(0)
                 c.uuid == REPORT || c.uuid == BOOT_IN -> ByteArray(8)
                 else -> c.value ?: ByteArray(0)
             }
@@ -117,7 +131,11 @@ class BleHidController(private val context: Context, private val listener: Liste
         override fun onDescriptorReadRequest(d: BluetoothDevice, id: Int, offset: Int, desc: BluetoothGattDescriptor) {
             val value = when (desc.uuid) {
                 CCCD -> if (subscribed(d, desc.characteristic)) ON else OFF
-                REF -> if (desc.characteristic === consumer) byteArrayOf(2, 1) else byteArrayOf(1, 1)
+                REF -> when (desc.characteristic) {
+                    consumer -> byteArrayOf(2, 1)
+                    keyboardOutput -> byteArrayOf(1, 2)
+                    else -> byteArrayOf(1, 1)
+                }
                 else -> desc.value ?: ByteArray(0)
             }
             if (offset > value.size) server?.sendResponse(d, id, BluetoothGatt.GATT_INVALID_OFFSET, offset, null)
@@ -138,7 +156,8 @@ class BleHidController(private val context: Context, private val listener: Liste
         override fun onCharacteristicWriteRequest(d: BluetoothDevice, id: Int, c: BluetoothGattCharacteristic,
             preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
             if (c.uuid == MODE && value.isNotEmpty()) protocolMode = value[0].toInt() != 0
-            c.value = value.copyOf()
+            if (c === keyboardOutput) c.value = value.copyOf()
+            else c.value = value.copyOf()
             if (responseNeeded) server?.sendResponse(d, id, BluetoothGatt.GATT_SUCCESS, 0, null)
         }
     }
@@ -162,7 +181,9 @@ class BleHidController(private val context: Context, private val listener: Liste
                 listener.onStatus("Android could not open a BLE GATT server.")
                 return
             }
-            if (!server!!.addService(createService())) listener.onStatus("Android rejected HID GATT service.")
+            servicesToAdd = createServices()
+            serviceAddIndex = 0
+            addNextService()
         } catch (e: SecurityException) {
             listener.onStatus("Allow Nearby devices / Bluetooth permissions, then retry.")
         } catch (e: Exception) {
@@ -170,43 +191,81 @@ class BleHidController(private val context: Context, private val listener: Liste
         }
     }
 
-    private fun createService(): BluetoothGattService {
-        val s = BluetoothGattService(HID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
-        s.addCharacteristic(BluetoothGattCharacteristic(INFO, BluetoothGattCharacteristic.PROPERTY_READ,
+    private fun addNextService() {
+        val next = servicesToAdd.getOrNull(serviceAddIndex) ?: run {
+            serviceReady = true
+            advertise()
+            return
+        }
+        if (server?.addService(next) != true) {
+            listener.onStatus("Android rejected GATT service " + next.uuid)
+        }
+    }
+
+    private fun createServices(): List<BluetoothGattService> {
+        val hid = BluetoothGattService(HID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        hid.addCharacteristic(BluetoothGattCharacteristic(INFO, BluetoothGattCharacteristic.PROPERTY_READ,
             BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).apply { value = HID_INFO_VALUE })
-        s.addCharacteristic(BluetoothGattCharacteristic(MAP, BluetoothGattCharacteristic.PROPERTY_READ,
+        hid.addCharacteristic(BluetoothGattCharacteristic(MAP, BluetoothGattCharacteristic.PROPERTY_READ,
             BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).apply { value = MAP_VALUE })
-        s.addCharacteristic(BluetoothGattCharacteristic(CONTROL, BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+        hid.addCharacteristic(BluetoothGattCharacteristic(CONTROL, BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
             BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED))
-        s.addCharacteristic(BluetoothGattCharacteristic(MODE,
+        hid.addCharacteristic(BluetoothGattCharacteristic(MODE,
             BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
             BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED or BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED)
             .apply { value = byteArrayOf(1) })
 
-        keyboard = reportCharacteristic(1).also { s.addCharacteristic(it) }
-        consumer = reportCharacteristic(2).also { s.addCharacteristic(it) }
+        keyboard = reportCharacteristic(1, 1).also { hid.addCharacteristic(it) }
+        consumer = reportCharacteristic(2, 1).also { hid.addCharacteristic(it) }
+        keyboardOutput = reportCharacteristic(1, 2).also { hid.addCharacteristic(it) }
         bootInput = BluetoothGattCharacteristic(BOOT_IN,
             BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
             BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).apply {
                 value = ByteArray(8)
                 addDescriptor(newCccd())
             }
-        s.addCharacteristic(bootInput!!)
-        s.addCharacteristic(BluetoothGattCharacteristic(BOOT_OUT,
+        hid.addCharacteristic(bootInput!!)
+        hid.addCharacteristic(BluetoothGattCharacteristic(BOOT_OUT,
             BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
             BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED))
-        return s
+
+        val battery = BluetoothGattService(BATTERY_SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        battery.addCharacteristic(BluetoothGattCharacteristic(BATTERY_LEVEL,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ).apply { value = byteArrayOf(100) })
+
+        val deviceInfo = BluetoothGattService(DEVICE_INFO_SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        deviceInfo.addCharacteristic(readOnlyString(MANUFACTURER_NAME, "Veya"))
+        deviceInfo.addCharacteristic(readOnlyString(MODEL_NUMBER, "Veya BLE HID Remote"))
+        deviceInfo.addCharacteristic(BluetoothGattCharacteristic(PNP_ID,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ).apply {
+                value = byteArrayOf(2, 0xFF.toByte(), 0xFF.toByte(), 0x01, 0x00, 0x01, 0x00)
+            })
+        return listOf(hid, battery, deviceInfo)
     }
 
-    private fun reportCharacteristic(id: Int) = BluetoothGattCharacteristic(REPORT,
-        BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-        BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).apply {
-            value = if (id == 1) ByteArray(8) else byteArrayOf(0, 0)
-            addDescriptor(BluetoothGattDescriptor(REF, BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED).apply {
-                value = byteArrayOf(id.toByte(), 1)
-            })
-            addDescriptor(newCccd())
+    private fun readOnlyString(uuid: UUID, text: String) = BluetoothGattCharacteristic(
+        uuid, BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ
+    ).apply { value = text.toByteArray(Charsets.UTF_8) }
+
+    private fun reportCharacteristic(id: Int, type: Int) = BluetoothGattCharacteristic(
+        REPORT,
+        if (type == 1) BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY
+        else BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+        if (type == 1) BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED
+        else BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED
+    ).apply {
+        value = when {
+            type == 2 -> byteArrayOf(0)
+            id == 1 -> ByteArray(8)
+            else -> byteArrayOf(0, 0)
         }
+        addDescriptor(BluetoothGattDescriptor(REF, BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED).apply {
+            value = byteArrayOf(id.toByte(), type.toByte())
+        })
+        if (type == 1) addDescriptor(newCccd())
+    }
 
     private fun newCccd() = BluetoothGattDescriptor(CCCD,
         BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED)
