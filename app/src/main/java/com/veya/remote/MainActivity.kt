@@ -50,6 +50,8 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
         })
         status = TextView(this).apply {
             text = "Preparing Bluetooth HID…"; textSize = 13f
+            maxLines = 12
+            setTextIsSelectable(true)
             setTextColor(Color.rgb(175, 190, 208)); setPadding(0, dp(5), 0, dp(12))
         }
         root.addView(status)
@@ -90,6 +92,13 @@ class MainActivity : Activity(), BluetoothHidController.Listener {
         reconnectButton = actionButton("Reconnect") { controller.reconnectSavedHost() }
         buttons.addView(reconnectButton, LinearLayout.LayoutParams(0, dp(46), 1f))
         pairingCard.addView(buttons)
+
+        pairingCard.addView(
+            actionButton("Check Bluetooth status") {
+                status.text = controller.diagnoseBluetooth()
+            },
+            LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(7) }
+        )
 
         forgetButton = actionButton("Forget saved TV") { controller.forgetSavedHost() }.apply {
             visibility = View.GONE
