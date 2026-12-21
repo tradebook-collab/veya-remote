@@ -43,6 +43,10 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var scanButton: Button
     private lateinit var connectButton: Button
+    private lateinit var pairingCard: LinearLayout
+    private lateinit var closePairingButton: Button
+    private lateinit var collapsedConnectionBar: LinearLayout
+    private lateinit var collapsedConnectionText: TextView
     private lateinit var keyboardInput: EditText
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
@@ -97,15 +101,26 @@ class MainActivity : Activity() {
         }
         root.addView(status)
 
-        val pairingCard = LinearLayout(this).apply {
+        pairingCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = rounded(Color.rgb(27, 37, 52), dp(14))
         }
-        pairingCard.addView(TextView(this).apply {
+        val pairingHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pairingHeader.addView(TextView(this).apply {
             text = "PAIR WITH YOUR TV"; textSize = 11f; setTypeface(null, 1)
             setTextColor(Color.rgb(117, 204, 224))
-        })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        closePairingButton = actionButton("Close") { collapsePairingPanel() }.apply {
+            visibility = View.GONE
+            textSize = 12f
+            contentDescription = "Close Bluetooth search and pairing panel"
+        }
+        pairingHeader.addView(closePairingButton, LinearLayout.LayoutParams(dp(72), dp(34)))
+        pairingCard.addView(pairingHeader)
         val codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         pinInput = EditText(this).apply {
             hint = "6-digit TV code"; textSize = 16f; setSingleLine(true)
@@ -123,6 +138,31 @@ class MainActivity : Activity() {
         deviceList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pairingCard.addView(deviceList)
         root.addView(pairingCard)
+
+        collapsedConnectionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(5), dp(6), dp(5))
+            background = rounded(Color.rgb(27, 37, 52), dp(12))
+            visibility = View.GONE
+        }
+        collapsedConnectionText = TextView(this).apply {
+            text = "Connected to TV"
+            textSize = 13f
+            setTextColor(Color.rgb(113, 220, 157))
+        }
+        collapsedConnectionBar.addView(
+            collapsedConnectionText,
+            LinearLayout.LayoutParams(0, dp(38), 1f)
+        )
+        collapsedConnectionBar.addView(
+            actionButton("Show") { expandPairingPanel() },
+            LinearLayout.LayoutParams(dp(76), dp(38))
+        )
+        root.addView(
+            collapsedConnectionBar,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) }
+        )
 
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -339,6 +379,8 @@ class MainActivity : Activity() {
                     status.text = "Connected to " + safeName(device)
                     connectButton.isEnabled = true
                     connectButton.text = "Connected"
+                    closePairingButton.visibility = View.VISIBLE
+                    collapsedConnectionText.text = "Connected to " + safeName(device)
                 }
                 // Keep reading command acknowledgements so the TV's Bluetooth
                 // output buffer cannot fill after repeated remote-button presses.
@@ -360,6 +402,9 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             status.text = "TV connection lost. Reconnect from Find TV."
                             connectButton.text = "Connect"
+                            closePairingButton.visibility = View.GONE
+                            pairingCard.visibility = View.VISIBLE
+                            collapsedConnectionBar.visibility = View.GONE
                         }
                     }
                 }
@@ -389,9 +434,28 @@ class MainActivity : Activity() {
                 runOnUiThread { status.text = "Connected • sent " + command.substringBefore('|') }
             } catch (_: Exception) {
                 closeConnection()
-                runOnUiThread { status.text = "TV connection lost. Reconnect from Find TV." }
+                runOnUiThread {
+                    status.text = "TV connection lost. Reconnect from Find TV."
+                    closePairingButton.visibility = View.GONE
+                    pairingCard.visibility = View.VISIBLE
+                    collapsedConnectionBar.visibility = View.GONE
+                }
             }
         }
+    }
+
+    private fun collapsePairingPanel() {
+        if (socket?.isConnected != true) {
+            status.text = "Connect to your TV before closing the pairing panel."
+            return
+        }
+        pairingCard.visibility = View.GONE
+        collapsedConnectionBar.visibility = View.VISIBLE
+    }
+
+    private fun expandPairingPanel() {
+        pairingCard.visibility = View.VISIBLE
+        collapsedConnectionBar.visibility = View.GONE
     }
 
     private fun closeConnection() {
