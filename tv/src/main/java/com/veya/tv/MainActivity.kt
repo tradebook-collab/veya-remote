@@ -10,6 +10,8 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -67,11 +69,9 @@ class MainActivity : Activity() {
             setPadding(0, 5, 0, 14)
         }
         root.addView(accessibilityView)
-        root.addView(tvButton("Enable Veya remote control") {
-            try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            catch (_: Exception) { statusView.text = "Open TV Settings > Accessibility > Veya TV Remote Control." }
-        }, LinearLayout.LayoutParams(360, 54).apply { topMargin = 8 })
-        root.addView(tvButton("Make TV discoverable again") { requestDiscoverable() },
+        root.addView(tvButton("Enable Veya remote control") { openAccessibilitySettings() },
+            LinearLayout.LayoutParams(360, 54).apply { topMargin = 8 })
+        root.addView(tvButton("Open TV Bluetooth settings") { openBluetoothSettings() },
             LinearLayout.LayoutParams(360, 50).apply { topMargin = 8 })
         root.addView(TextView(this).apply {
             text = "Keep this app open until your phone connects. After pairing, the receiver runs in the background."
@@ -121,6 +121,40 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openAccessibilitySettings() {
+        launchSettings(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            "TV Settings > Accessibility > Downloaded/Installed services > Veya TV Remote Control ON ചെയ്യുക."
+        )
+    }
+
+    private fun openBluetoothSettings() {
+        launchSettings(
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+            "TV Settings > Bluetooth / Remotes & Accessories തുറന്ന് visibility അല്ലെങ്കിൽ Pair new device ഓൺ ചെയ്യുക."
+        )
+    }
+
+    private fun launchSettings(intent: Intent, fallbackMessage: String) {
+        try {
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+                return
+            }
+        } catch (_: Exception) { }
+
+        try {
+            val generalSettings = Intent(Settings.ACTION_SETTINGS)
+            if (generalSettings.resolveActivity(packageManager) != null) {
+                startActivity(generalSettings)
+                statusView.text = fallbackMessage
+                return
+            }
+        } catch (_: Exception) { }
+
+        statusView.text = fallbackMessage
+    }
+
     private fun requestDiscoverable() {
         if (Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
@@ -132,9 +166,13 @@ class MainActivity : Activity() {
             val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
                 putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
             }
-            startActivityForResult(intent, 202)
-        } catch (e: Exception) {
-            statusView.text = "Could not show Bluetooth discoverability: " + (e.message ?: "not supported")
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivityForResult(intent, 202)
+            } else {
+                openBluetoothSettings()
+            }
+        } catch (_: Exception) {
+            openBluetoothSettings()
         }
     }
 
@@ -164,14 +202,38 @@ class MainActivity : Activity() {
 
     private fun updateAccessibilityStatus() {
         if (!::accessibilityView.isInitialized) return
-        val component = ComponentName(this, VeyaAccessibilityService::class.java).flattenToString()
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            ?.split(':')?.any { it.equals(component, ignoreCase = true) } == true
-        accessibilityView.text = if (enabled) {
-            "Remote control permission: enabled"
-        } else {
-            "Remote control permission: not enabled — enable it above"
+
+        val target = ComponentName(this, VeyaAccessibilityService::class.java)
+        val enabledInSecureSettings = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        )?.split(':')?.any { flattened ->
+            val stored = ComponentName.unflattenFromString(flattened)
+            stored?.packageName == target.packageName && stored.className == target.className
+        } == true
+
+        val enabledInAccessibilityManager = try {
+            val manager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
+            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .any { service ->
+                    val info = service.resolveInfo?.serviceInfo
+                    info?.packageName == target.packageName && info.name == target.className
+                }
+        } catch (_: Exception) {
+            false
         }
-        accessibilityView.setTextColor(if (enabled) Color.rgb(113, 220, 157) else Color.rgb(255, 207, 112))
+
+        val enabled = enabledInSecureSettings || enabledInAccessibilityManager
+        val serviceRunning = VeyaAccessibilityService.active != null
+
+        accessibilityView.text = when {
+            !enabled -> "Remote control permission: OFF — enable Veya TV Remote Control in TV Accessibility settings"
+            serviceRunning -> "Remote control permission: enabled and running"
+            else -> "Remote control permission: enabled — service starting; reopen Veya TV if needed"
+        }
+        accessibilityView.setTextColor(
+            if (enabled && serviceRunning) Color.rgb(113, 220, 157)
+            else Color.rgb(255, 207, 112)
+        )
     }
 }
