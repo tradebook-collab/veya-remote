@@ -1,4 +1,4 @@
-name: Build Veya Remote and Veya TV APKs
+name: Build Veya Remote HID and Veya TV Setup APKs
 
 on:
   push:
@@ -30,28 +30,35 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build both APKs
-        run: gradle --no-daemon assembleDebug
+      - name: Build phone HID remote and TV setup helper
+        run: gradle --no-daemon :app:assembleDebug :tv:assembleDebug
 
-      - name: Verify APK signatures and archive integrity
+      - name: Verify APK signatures, archives and package metadata
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
           "$APKSIGNER" verify --verbose --print-certs tv/build/outputs/apk/debug/tv-debug.apk
           unzip -t app/build/outputs/apk/debug/app-debug.apk >/dev/null
           unzip -t tv/build/outputs/apk/debug/tv-debug.apk >/dev/null
-          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          "$AAPT" dump badging tv/build/outputs/apk/debug/tv-debug.apk | grep -F "package: name='com.veya.tv.v14'"
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "package: name='com.veya.remote.hid30'"
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "sdkVersion:'28'"
+          "$AAPT" dump badging tv/build/outputs/apk/debug/tv-debug.apk | grep -F "package: name='com.veya.tv.hidsetup'"
           "$AAPT" dump badging tv/build/outputs/apk/debug/tv-debug.apk | grep -F "sdkVersion:'21'"
+          if "$AAPT" dump permissions tv/build/outputs/apk/debug/tv-debug.apk | grep -E "BIND_ACCESSIBILITY_SERVICE|BLUETOOTH_(CONNECT|ADVERTISE|SCAN)"; then
+            echo "TV setup helper must not request Accessibility or Bluetooth runtime permissions"
+            exit 1
+          fi
 
       - name: Prepare installable APK files
         run: |
           mkdir -p dist
-          cp tv/build/outputs/apk/debug/tv-debug.apk dist/Veya-TV-v1.4.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Veya-Remote-HID-v3.0.apk
+          cp tv/build/outputs/apk/debug/tv-debug.apk dist/Veya-TV-Setup-v2.0.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Veya-TV-v1.4-Android21
+          name: Veya-HID-Phone-and-TV-Setup-v3.0
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 14
