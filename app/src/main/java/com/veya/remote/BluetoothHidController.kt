@@ -307,21 +307,36 @@ class BluetoothHidController(
             return
         }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val address = prefs.getString(PREF_HOST_ADDRESS, null)
-        if (address.isNullOrBlank()) {
-            listener.onStatus("No paired TV is saved yet. Add this phone from the TV Bluetooth settings first.")
-            return
-        }
+        val savedAddress = prefs.getString(PREF_HOST_ADDRESS, null)
         try {
-            val device = adapter?.getRemoteDevice(address)
+            val device = if (!savedAddress.isNullOrBlank()) {
+                adapter?.getRemoteDevice(savedAddress)
+            } else {
+                findAlreadyPairedMiTv()
+            }
             if (device == null) {
-                listener.onStatus("Saved TV could not be found. Pair again from TV Bluetooth settings.")
+                listener.onStatus("No paired Mi TV found. On the TV, remove the phone from paired devices, then pair again while Veya Remote is open.")
                 return
             }
+            prefs.edit()
+                .putString(PREF_HOST_ADDRESS, device.address)
+                .putString(PREF_HOST_NAME, safeName(device))
+                .apply()
             connectPairedHost(device)
         } catch (e: Exception) {
             listener.onStatus("Reconnect failed: " + (e.message ?: "Bluetooth error"))
         }
+    }
+
+    private fun findAlreadyPairedMiTv(): BluetoothDevice? {
+        val paired = try { adapter?.bondedDevices ?: emptySet() } catch (_: Exception) { emptySet() }
+        val candidates = paired.filter { device ->
+            val name = safeName(device).uppercase()
+            name.contains("MITV") || name.contains("MI TV") ||
+                name.contains("XIAOMI") || name.contains("AXS00") ||
+                name.contains("AXSO0")
+        }
+        return candidates.singleOrNull()
     }
 
     fun forgetSavedHost() {
