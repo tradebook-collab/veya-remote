@@ -430,7 +430,7 @@ class MainActivity : Activity() {
                 candidate.connect()
                 val out = OutputStreamWriter(candidate.outputStream, Charsets.UTF_8)
                 val input = BufferedReader(InputStreamReader(candidate.inputStream, Charsets.UTF_8))
-                val request = if (isResume) "RESUME|$resumeToken\\n" else "PAIR|$pin\\n"
+                val request = if (isResume) "RESUME|$resumeToken\n" else "PAIR|$pin\n"
                 out.write(request)
                 out.flush()
 
