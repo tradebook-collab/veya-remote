@@ -71,9 +71,11 @@ class RemoteServerService : Service() {
                 setState(false, "Bluetooth permission missing")
             } catch (e: Exception) {
                 if (running) setState(false, "Receiver error: " + (e.message ?: "Bluetooth error"))
+                running = false
             } finally {
                 try { serverSocket?.close() } catch (_: Exception) { }
                 serverSocket = null
+                running = false
             }
         }
     }
