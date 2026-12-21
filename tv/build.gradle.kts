@@ -6,11 +6,11 @@ android {
     namespace = "com.veya.tv"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.veya.tv.v13"
-        minSdk = 23
-        targetSdk = 32
+        applicationId = "com.veya.tv.v14"
+        minSdk = 21
+        targetSdk = 28
         versionCode = 1
-        versionName = "1.3"
+        versionName = "1.4"
     }
     signingConfigs {
         getByName("debug") {
