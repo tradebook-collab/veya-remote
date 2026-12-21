@@ -173,6 +173,10 @@ class BluetoothHidController(
     }
 
     fun makeDiscoverable(activity: Activity) {
+        if (!registered) {
+            listener.onStatus("Bluetooth HID is still starting. Wait until HID ready appears, then tap Make discoverable.")
+            return
+        }
         if (!hasAdvertisePermission()) {
             listener.onStatus("Allow Nearby devices / Bluetooth advertising permission first.")
             return
