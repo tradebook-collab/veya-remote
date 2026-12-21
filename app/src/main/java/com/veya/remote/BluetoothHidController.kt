@@ -301,6 +301,54 @@ class BluetoothHidController(
         }
     }
 
+    fun diagnoseBluetooth(): String {
+        val a = adapter ?: return "Bluetooth adapter: NOT AVAILABLE"
+        val enabled = try { a.isEnabled } catch (_: Exception) { false }
+        val deviceName = try { a.name ?: "(phone name hidden)" } catch (_: Exception) { "(permission denied)" }
+        val bonded = try {
+            a.bondedDevices.map { device ->
+                safeName(device) + " [" + device.address + "] bond=" + device.bondState
+            }
+        } catch (e: Exception) {
+            listOf("Cannot read paired devices: " + (e.message ?: "permission error"))
+        }
+
+        val profile = hid
+        val proxyStatus = if (profile == null) "NOT CONNECTED" else "AVAILABLE"
+        val registrationStatus = if (registered) "REGISTERED" else "NOT REGISTERED"
+        val hidConnected = try {
+            profile?.connectedDevices?.map { safeName(it) + " [" + it.address + "]" } ?: emptyList()
+        } catch (e: Exception) {
+            listOf("Cannot read HID connections: " + (e.message ?: "error"))
+        }
+
+        val states = if (profile == null) {
+            "HID connection states: unavailable (HID profile proxy not connected)"
+        } else {
+            try {
+                bonded.map { entry ->
+                    val address = Regex("\\[([0-9A-Fa-f:]{17})\\]").find(entry)?.groupValues?.get(1)
+                    val state = address?.let { addr -> profile.getConnectionState(a.getRemoteDevice(addr)) }
+                    "$entry HID-state=$state"
+                }.joinToString("\\n")
+            } catch (e: Exception) {
+                "HID connection states unavailable: " + (e.message ?: "error")
+            }
+        }
+
+        return buildString {
+            append("Phone Bluetooth: ").append(if (enabled) "ON" else "OFF")
+            append("\\nPhone name: ").append(deviceName)
+            append("\\nHID profile proxy: ").append(proxyStatus)
+            append("\\nHID app: ").append(registrationStatus)
+            append("\\nHID connected devices: ")
+            append(if (hidConnected.isEmpty()) "NONE" else hidConnected.joinToString())
+            append("\\nPaired devices: ")
+            append(if (bonded.isEmpty()) "NONE" else bonded.joinToString(" | "))
+            append("\\n").append(states)
+        }
+    }
+
     fun reconnectSavedHost() {
         if (hid == null || !registered) {
             listener.onStatus("HID is not registered yet. Keep Veya Remote open and wait for HID ready.")
