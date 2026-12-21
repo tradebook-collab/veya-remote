@@ -45,6 +45,9 @@ class BleHidController(private val context: Context, private val listener: Liste
         )
         private val OFF = byteArrayOf(0, 0)
         private val ON = byteArrayOf(1, 0)
+
+        private fun hex(text: String) = text.trim().split(Regex("\\s+"))
+            .filter { it.isNotBlank() }.map { it.toInt(16).toByte() }.toByteArray()
     }
 
     private val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
@@ -427,6 +430,4 @@ class BleHidController(private val context: Context, private val listener: Liste
         enabled.clear()
     }
 
-    private fun hex(text: String) = text.trim().split(Regex("\\s+"))
-        .filter { it.isNotBlank() }.map { it.toInt(16).toByte() }.toByteArray()
 }
