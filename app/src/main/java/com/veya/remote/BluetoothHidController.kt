@@ -6,8 +6,10 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -60,35 +62,71 @@ class BluetoothHidController(
     @Volatile private var registered = false
     @Volatile private var connectedHost: BluetoothDevice? = null
     private var profileRequested = false
+    @Volatile private var bondReceiverRegistered = false
+
+    private val bondReceiver = object : BroadcastReceiver() {
+        override fun onReceive(receiverContext: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+
+            val device: BluetoothDevice? = try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                }
+            } catch (_: Exception) {
+                null
+            } ?: return
+
+            when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)) {
+                BluetoothDevice.BOND_BONDING -> {
+                    listener.onStatus("Pairing with " + safeName(device) + "… keep Veya Remote open.")
+                }
+                BluetoothDevice.BOND_BONDED -> {
+                    val name = safeName(device)
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(PREF_HOST_ADDRESS, device.address)
+                        .putString(PREF_HOST_NAME, name)
+                        .apply()
+                    listener.onStatus("Paired with $name. Requesting Bluetooth HID connection…")
+                    handler.postDelayed({ connectPairedHost(device) }, 900)
+                }
+                BluetoothDevice.BOND_NONE -> {
+                    if (connectedHost?.address == device.address) {
+                        connectedHost = null
+                        listener.onConnectionChanged(false, safeName(device))
+                    }
+                }
+            }
+        }
+    }
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registeredNow: Boolean) {
             registered = registeredNow
             listener.onRegistered(registeredNow)
             if (registeredNow) {
-                listener.onStatus("Bluetooth HID ready. On the TV, open Bluetooth settings and add a new accessory.")
-                reconnectSavedHost()
+                if (pluggedDevice != null) {
+                    markConnected(pluggedDevice)
+                } else {
+                    listener.onStatus("Bluetooth HID ready. On the TV, add this phone as a Bluetooth keyboard.")
+                    if (hasSavedHost()) reconnectSavedHost()
+                }
             } else {
-                listener.onStatus("Bluetooth HID registration stopped. Keep Veya Remote open and retry.")
+                connectedHost = null
+                listener.onConnectionChanged(false, "")
+                listener.onStatus("Bluetooth HID registration stopped. Keep Veya Remote open and tap Make discoverable again.")
             }
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
             when (state) {
-                BluetoothProfile.STATE_CONNECTED -> {
-                    connectedHost = device
-                    val name = safeName(device)
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                        .putString(PREF_HOST_ADDRESS, device.address)
-                        .putString(PREF_HOST_NAME, name)
-                        .apply()
-                    listener.onConnectionChanged(true, name)
-                    listener.onStatus("Connected to $name. Remote controls are ready.")
-                }
+                BluetoothProfile.STATE_CONNECTED -> markConnected(device)
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (connectedHost?.address == device.address) connectedHost = null
                     listener.onConnectionChanged(false, safeName(device))
-                    listener.onStatus("TV disconnected. Tap Reconnect or pair again from TV Bluetooth settings.")
+                    listener.onStatus("TV is paired but not connected. Tap Reconnect, or select the phone again in TV Bluetooth settings.")
                 }
                 BluetoothProfile.STATE_CONNECTING ->
                     listener.onStatus("Connecting to " + safeName(device) + "…")
@@ -135,6 +173,7 @@ class BluetoothHidController(
             listener.onStatus("Turn on Bluetooth, then tap Start HID again.")
             return
         }
+        registerBondReceiver()
         if (profileRequested) return
         profileRequested = true
         listener.onStatus("Starting Bluetooth HID profile…")
@@ -150,6 +189,77 @@ class BluetoothHidController(
         } catch (e: Exception) {
             profileRequested = false
             listener.onStatus("Could not start HID profile: " + (e.message ?: "Bluetooth error"))
+        }
+    }
+
+    private fun registerBondReceiver() {
+        if (bondReceiverRegistered) return
+        try {
+            val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(bondReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                context.registerReceiver(bondReceiver, filter)
+            }
+            bondReceiverRegistered = true
+        } catch (e: Exception) {
+            listener.onStatus("Could not monitor Bluetooth pairing state: " + (e.message ?: "receiver error"))
+        }
+    }
+
+    private fun markConnected(device: BluetoothDevice) {
+        connectedHost = device
+        val name = safeName(device)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(PREF_HOST_ADDRESS, device.address)
+            .putString(PREF_HOST_NAME, name)
+            .apply()
+        listener.onConnectionChanged(true, name)
+        listener.onStatus("Connected to $name. Bluetooth keyboard and remote are ready.")
+    }
+
+    private fun hasSavedHost(): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return !prefs.getString(PREF_HOST_ADDRESS, null).isNullOrBlank()
+    }
+
+    private fun connectPairedHost(device: BluetoothDevice) {
+        val profile = hid
+        if (profile == null || !registered) {
+            listener.onStatus("Phone is paired with " + safeName(device) + ", but HID is not registered. Reopen Veya Remote and tap Make discoverable.")
+            return
+        }
+        try {
+            val state = profile.getConnectionState(device)
+            when (state) {
+                BluetoothProfile.STATE_CONNECTED -> markConnected(device)
+                BluetoothProfile.STATE_CONNECTING -> listener.onStatus("HID connection to " + safeName(device) + " is already in progress…")
+                else -> {
+                    listener.onStatus("TV paired. Requesting HID input connection to " + safeName(device) + "…")
+                    val accepted = profile.connect(device)
+                    if (!accepted) {
+                        listener.onStatus("TV pairing is saved, but Android did not accept the HID connect request. On the TV, remove POCO M3 from paired devices, then pair again while Veya Remote is open.")
+                    } else {
+                        handler.postDelayed({
+                            val current = hid ?: return@postDelayed
+                            try {
+                                when (current.getConnectionState(device)) {
+                                    BluetoothProfile.STATE_CONNECTED -> markConnected(device)
+                                    BluetoothProfile.STATE_CONNECTING -> listener.onStatus("Connecting to " + safeName(device) + "…")
+                                    else -> listener.onStatus("TV is paired, but HID connection has not completed. On the TV, select POCO M3 in Remotes & Accessories and choose Connect if shown.")
+                                }
+                            } catch (_: Exception) {
+                                listener.onStatus("Waiting for the TV to accept the Bluetooth HID connection…")
+                            }
+                        }, 2500)
+                    }
+                }
+            }
+        } catch (e: SecurityException) {
+            listener.onStatus("Bluetooth permission denied. Allow Nearby devices and retry.")
+        } catch (e: Exception) {
+            listener.onStatus("HID connection request failed: " + (e.message ?: "Bluetooth error"))
         }
     }
 
@@ -192,15 +302,14 @@ class BluetoothHidController(
     }
 
     fun reconnectSavedHost() {
-        val profile = hid ?: return
-        if (!registered) {
-            listener.onStatus("HID is not registered yet. Tap Start HID and wait.")
+        if (hid == null || !registered) {
+            listener.onStatus("HID is not registered yet. Keep Veya Remote open and wait for HID ready.")
             return
         }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val address = prefs.getString(PREF_HOST_ADDRESS, null)
         if (address.isNullOrBlank()) {
-            listener.onStatus("No saved TV yet. Pair this phone from the TV Bluetooth settings first.")
+            listener.onStatus("No paired TV is saved yet. Add this phone from the TV Bluetooth settings first.")
             return
         }
         try {
@@ -209,18 +318,21 @@ class BluetoothHidController(
                 listener.onStatus("Saved TV could not be found. Pair again from TV Bluetooth settings.")
                 return
             }
-            val connected = profile.connect(device)
-            listener.onStatus(if (connected) "Reconnecting to " + safeName(device) + "…" else "TV reconnect request was not accepted. Open TV Bluetooth settings and reconnect.")
+            connectPairedHost(device)
         } catch (e: Exception) {
             listener.onStatus("Reconnect failed: " + (e.message ?: "Bluetooth error"))
         }
     }
 
     fun forgetSavedHost() {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .remove(PREF_HOST_ADDRESS)
-            .remove(PREF_HOST_NAME)
-            .apply()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val address = prefs.getString(PREF_HOST_ADDRESS, null)
+        if (!address.isNullOrBlank()) {
+            try { adapter?.getRemoteDevice(address)?.let { hid?.disconnect(it) } } catch (_: Exception) { }
+        }
+        prefs.edit().remove(PREF_HOST_ADDRESS).remove(PREF_HOST_NAME).apply()
+        connectedHost = null
+        listener.onConnectionChanged(false, "")
         listener.onStatus("Saved TV cleared. Pair again from TV Bluetooth settings.")
     }
 
@@ -372,6 +484,10 @@ class BluetoothHidController(
         try { device.name ?: "Bluetooth TV" } catch (_: Exception) { "Bluetooth TV" }
 
     fun close() {
+        if (bondReceiverRegistered) {
+            try { context.unregisterReceiver(bondReceiver) } catch (_: Exception) { }
+            bondReceiverRegistered = false
+        }
         try {
             if (registered) hid?.unregisterApp()
         } catch (_: Exception) { }
