@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -28,11 +29,11 @@ class VeyaAccessibilityService : AccessibilityService() {
         val payload = if (separator >= 0) commandLine.substring(separator + 1) else ""
         return try {
             when (command) {
-                "UP" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_UP)
-                "DOWN" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_DOWN)
-                "LEFT" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_LEFT)
-                "RIGHT" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_RIGHT)
-                "OK" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_CENTER)
+                "UP" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_UP, View.FOCUS_UP)
+                "DOWN" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_DOWN, View.FOCUS_DOWN)
+                "LEFT" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_LEFT, View.FOCUS_LEFT)
+                "RIGHT" -> dpad(AccessibilityService.GLOBAL_ACTION_DPAD_RIGHT, View.FOCUS_RIGHT)
+                "OK" -> pressFocusedItem()
                 "BACK" -> action(AccessibilityService.GLOBAL_ACTION_BACK)
                 "HOME" -> action(AccessibilityService.GLOBAL_ACTION_HOME)
                 "POWER_MENU" -> action(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
@@ -47,9 +48,99 @@ class VeyaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun dpad(actionId: Int): String {
-        if (Build.VERSION.SDK_INT < 33) return "DPAD_REQUIRES_ANDROID_13_OR_NEWER"
-        return action(actionId)
+    private fun dpad(globalAction: Int, focusDirection: Int): String {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (performGlobalAction(globalAction)) return "OK"
+        }
+        return moveAccessibilityFocus(focusDirection)
+    }
+
+    /*
+     * Android 12 and older do not expose the global DPAD accessibility actions.
+     * Use the active accessibility tree as a compatibility fallback: move focus
+     * to the next visible focusable node, or scroll a scrollable container.
+     */
+    private fun moveAccessibilityFocus(direction: Int): String {
+        val root = rootInActiveWindow ?: return "NO_ACTIVE_WINDOW"
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            ?: findFocusedNode(root)
+            ?: findFirstFocusable(root)
+
+        val next = focused?.focusSearch(direction)
+        if (next != null && next.isVisibleToUser) {
+            try { next.performAction(AccessibilityNodeInfo.ACTION_SHOW_ON_SCREEN) } catch (_: Exception) { }
+            val moved = next.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+                next.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            if (moved) return "FOCUS_MOVED"
+        }
+
+        val scrollable = findScrollableNode(root)
+        if (scrollable != null) {
+            val scrollAction = if (direction == View.FOCUS_UP || direction == View.FOCUS_LEFT) {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            }
+            if (scrollable.performAction(scrollAction)) return "SCROLLED"
+        }
+        return "NO_DIRECTIONAL_FOCUS_TARGET"
+    }
+
+    private fun pressFocusedItem(): String {
+        val root = rootInActiveWindow ?: return "NO_ACTIVE_WINDOW"
+        var node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            ?: findFocusedNode(root)
+        if (node == null) node = findFirstClickable(root)
+        var current = node
+        while (current != null) {
+            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return "OK"
+            }
+            current = current.parent
+        }
+        return "NO_CLICKABLE_FOCUSED_ITEM"
+    }
+
+    private fun findFocusedNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isFocused || node.isAccessibilityFocused) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            val found = findFocusedNode(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findFirstFocusable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isFocusable && node.isVisibleToUser) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            val found = findFirstFocusable(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findFirstClickable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isClickable && node.isVisibleToUser) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            val found = findFirstClickable(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findScrollableNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isScrollable && node.isVisibleToUser) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            val found = findScrollableNode(child)
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun action(actionId: Int): String =
@@ -80,8 +171,8 @@ class VeyaAccessibilityService : AccessibilityService() {
         if (node.isEditable && node.isFocused) return node
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
-            val foundNode = findEditable(child)
-            if (foundNode != null) return foundNode
+            val found = findEditable(child)
+            if (found != null) return found
         }
         return null
     }
