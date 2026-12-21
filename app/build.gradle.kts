@@ -6,11 +6,11 @@ android {
     namespace = "com.veya.remote"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.veya.remote.v23"
+        applicationId = "com.veya.remote.hid30"
         minSdk = 28
         targetSdk = 32
         versionCode = 1
-        versionName = "2.3"
+        versionName = "3.0"
     }
     signingConfigs {
         getByName("debug") {
