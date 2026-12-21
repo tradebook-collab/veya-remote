@@ -26,12 +26,11 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("veya_tv", MODE_PRIVATE)
-        val pin = (100000 + SecureRandom().nextInt(900000)).toString()
-        prefs.edit()
-            .putString("pair_code", pin)
-            .putBoolean("connected", false)
-            .putString("connection_message", "Preparing Bluetooth receiver")
-            .apply()
+        // Keep the pairing code stable after app restarts and TV reboots.
+        val pin = prefs.getString("pair_code", null)
+            ?: (100000 + SecureRandom().nextInt(900000)).toString().also {
+                prefs.edit().putString("pair_code", it).apply()
+            }
         buildUi(pin)
         prepareBluetooth()
     }
@@ -117,8 +116,7 @@ class MainActivity : Activity() {
             }
             val service = Intent(this, RemoteServerService::class.java)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
-            statusView.text = "Bluetooth receiver is starting. Allow the discoverability prompt."
-            requestDiscoverable()
+            statusView.text = "Bluetooth receiver started. Use TV Bluetooth settings if the phone cannot find this TV."
         } catch (e: SecurityException) {
             statusView.text = "Bluetooth permission missing. Allow Nearby devices and retry."
         } catch (e: Exception) {
@@ -160,28 +158,6 @@ class MainActivity : Activity() {
         statusView.text = fallbackMessage
     }
 
-    private fun requestDiscoverable() {
-        if (Build.VERSION.SDK_INT >= 31 &&
-            checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_ADVERTISE), 203)
-            statusView.text = "Allow Bluetooth visibility permission, or enable TV visibility in Bluetooth settings."
-            return
-        }
-        try {
-            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
-            }
-            if (intent.resolveActivity(packageManager) != null) {
-                startActivityForResult(intent, 202)
-            } else {
-                openBluetoothSettings()
-            }
-        } catch (_: Exception) {
-            openBluetoothSettings()
-        }
-    }
-
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
@@ -200,15 +176,6 @@ class MainActivity : Activity() {
                     openBluetoothSettings()
                 }
             }
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 202) {
-            statusView.text = if (resultCode > 0) {
-                "Bluetooth is discoverable. Find this TV from Veya Remote."
-            } else "Discoverability was not allowed. Try again or enable visibility in TV Bluetooth settings."
         }
     }
 
