@@ -175,12 +175,8 @@ class MainActivity : Activity() {
         super.onResume()
         updateAccessibilityStatus()
         val prefs = getSharedPreferences("veya_tv", MODE_PRIVATE)
-        if (prefs.getBoolean("connected", false)) {
-            statusView.text = "Phone connected. Use Veya Remote on your phone."
-        } else {
-            val receiverMessage = prefs.getString("connection_message", "") ?: ""
-            if (receiverMessage.isNotBlank()) statusView.text = receiverMessage
-        }
+        val receiverMessage = prefs.getString("connection_message", "") ?: ""
+        if (receiverMessage.isNotBlank()) statusView.text = receiverMessage
     }
 
     private fun updateAccessibilityStatus() {
