@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private val adapter: BluetoothAdapter? get() = BluetoothAdapter.getDefaultAdapter()
     private val found = LinkedHashMap<String, BluetoothDevice>()
     @Volatile private var selectedDevice: BluetoothDevice? = null
-    private var socket: BluetoothSocket? = null
+    @Volatile private var socket: BluetoothSocket? = null
     private var reader: BufferedReader? = null
     private var writer: OutputStreamWriter? = null
     private var receiverRegistered = false
@@ -450,7 +450,7 @@ class MainActivity : Activity() {
                 if (savedToken.length < 32) throw IllegalStateException("TV returned an invalid secure pairing token.")
 
                 val ready = responseParts.getOrNull(3) == "READY"
-                val connectedSocket = candidate
+                val connectedSocket = candidate ?: throw IllegalStateException("Bluetooth socket was not created.")
                 socket = connectedSocket
                 writer = out
                 reader = input
