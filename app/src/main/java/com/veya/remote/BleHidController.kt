@@ -115,6 +115,23 @@ class BleHidController(private val context: Context, private val listener: Liste
         else -> "UNKNOWN($state)"
     }
 
+    private fun connectionLabel(state: Int): String = when (state) {
+        BluetoothProfile.STATE_CONNECTED -> "CONNECTED"
+        BluetoothProfile.STATE_CONNECTING -> "CONNECTING"
+        BluetoothProfile.STATE_DISCONNECTED -> "DISCONNECTED"
+        BluetoothProfile.STATE_DISCONNECTING -> "DISCONNECTING"
+        else -> "UNKNOWN($state)"
+    }
+
+    private fun statusLabel(status: Int): String = when (status) {
+        BluetoothGatt.GATT_SUCCESS -> "GATT_SUCCESS"
+        BluetoothGatt.GATT_FAILURE -> "GATT_FAILURE"
+        BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION -> "INSUFFICIENT_AUTHENTICATION"
+        BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION -> "INSUFFICIENT_ENCRYPTION"
+        BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED -> "REQUEST_NOT_SUPPORTED"
+        else -> "GATT_STATUS"
+    }
+
     private fun registerMonitorReceiver() {
         if (monitorReceiverRegistered) return
         val filter = IntentFilter().apply {
