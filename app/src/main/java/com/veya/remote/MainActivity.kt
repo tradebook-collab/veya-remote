@@ -3,6 +3,7 @@ package com.veya.remote
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -19,8 +20,8 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
 
-class MainActivity : Activity(), BleHidController.Listener {
-    private lateinit var controller: BleHidController
+class MainActivity : Activity(), ClassicHidController.Listener {
+    private lateinit var controller: ClassicHidController
     private lateinit var status: TextView
     private lateinit var connectButton: Button
     private lateinit var content: LinearLayout
@@ -29,7 +30,7 @@ class MainActivity : Activity(), BleHidController.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        controller = BleHidController(this, this)
+        controller = ClassicHidController(this, this)
         buildUi()
         requestPermissionsAndStart()
     }
@@ -48,13 +49,13 @@ class MainActivity : Activity(), BleHidController.Listener {
             setTypeface(null, 1)
         })
         root.addView(TextView(this).apply {
-            text = "Bluetooth BLE Remote"
+            text = "Bluetooth Classic Remote"
             textSize = 25f
             setTextColor(Color.WHITE)
             setPadding(0, dp(3), 0, dp(4))
         })
         status = TextView(this).apply {
-            text = "Checking Bluetooth LE support…"
+            text = "Preparing Bluetooth Classic HID support…"
             textSize = 13f
             maxLines = 8
             setTextIsSelectable(true)
@@ -75,10 +76,10 @@ class MainActivity : Activity(), BleHidController.Listener {
             setTextColor(Color.rgb(117, 204, 224))
         })
         card.addView(TextView(this).apply {
-            text = "1. Keep Veya open and tap Start / Reconnect.\n" +
-                "2. On the TV, open Settings → Remotes & Accessories → Add accessory.\n" +
-                "3. Select the phone (it may appear as POCO M3) and confirm pairing.\n" +
-                "4. After pairing, return here. The TV should connect as a Bluetooth HID device."
+            text = "1. Pair this phone with your TV in TV Bluetooth settings if it is not already paired.\n" +
+                "2. Keep Veya open in the foreground and tap Start / Reconnect.\n" +
+                "3. Select MiTV from the paired-device list.\n" +
+                "4. Keep Veya open while using the remote."
             textSize = 13f
             setTextColor(Color.rgb(194, 207, 222))
             setPadding(0, dp(8), 0, dp(10))
@@ -132,8 +133,7 @@ class MainActivity : Activity(), BleHidController.Listener {
     private fun requestPermissionsAndStart() {
         if (Build.VERSION.SDK_INT >= 31) {
             val missing = arrayOf(
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.BLUETOOTH_ADVERTISE
+                Manifest.permission.BLUETOOTH_CONNECT
             ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) {
                 requestPermissions(missing.toTypedArray(), 410)
@@ -188,7 +188,7 @@ class MainActivity : Activity(), BleHidController.Listener {
             if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
                 startBluetoothRemote()
             } else {
-                status.text = "Nearby devices permissions are required. Allow Bluetooth Connect and Advertise, then retry."
+                status.text = "Bluetooth Connect permission is required. Allow Nearby devices, then retry."
             }
         }
     }
@@ -208,13 +208,29 @@ class MainActivity : Activity(), BleHidController.Listener {
         runOnUiThread { status.text = message }
     }
 
+    override fun onPairedDevicesFound(devices: List<BluetoothDevice>) {
+        runOnUiThread {
+            val labels = devices.map { device ->
+                val name = try { device.name ?: "Bluetooth device" } catch (_: SecurityException) { "Bluetooth device" }
+                "$name  •  ${device.address}"
+            }.toTypedArray()
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Select paired TV")
+                .setItems(labels) { _, which ->
+                    if (which in devices.indices) controller.connectTo(devices[which].address)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
     override fun onConnectionChanged(connected: Boolean, deviceName: String) {
         runOnUiThread {
             if (connected) {
-                status.text = "Connected to " + deviceName + " • BLE HID ready."
+                status.text = "Connected to " + deviceName + " • Bluetooth Classic HID ready."
                 connectButton.text = "Connected • Reconnect"
             } else {
-                status.text = "TV disconnected. Veya will advertise again for a saved TV."
+                status.text = "TV disconnected from Bluetooth Classic HID. Tap Reconnect."
                 connectButton.text = "Reconnect"
             }
         }
@@ -371,6 +387,11 @@ class MainActivity : Activity(), BleHidController.Listener {
         }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    override fun onResume() {
+        super.onResume()
+        if (started) controller.ensureRegistered()
+    }
 
     override fun onDestroy() {
         controller.close()
