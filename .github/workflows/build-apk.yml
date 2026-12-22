@@ -1,8 +1,8 @@
-name: Build Veya Remote BLE HID v3.4 Diagnostics
+name: Build Veya Remote Bluetooth Classic HID v3.5
 
 on:
   push:
-    branches: [main, feature/ble-hid-v3.4-diagnostics]
+    branches: [main, feature/classic-hid-v3.5]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Compile Veya Remote BLE HID
+      - name: Compile Veya Remote Classic HID
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Verify APK signature, archive, package and permissions
@@ -40,20 +40,19 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           unzip -t "$APK" >/dev/null
-          "$AAPT" dump badging "$APK" | grep -F "package: name='com.veya.remote.blehid34'"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.veya.remote.classichid35'"
           "$AAPT" dump badging "$APK" | grep -F "sdkVersion:'28'"
-          "$AAPT" dump permissions "$APK" | grep -F "android.permission.BLUETOOTH_ADVERTISE"
           "$AAPT" dump permissions "$APK" | grep -F "android.permission.BLUETOOTH_CONNECT"
           if "$AAPT" dump permissions "$APK" | grep -E "BIND_ACCESSIBILITY_SERVICE|ACCESSIBILITY_SERVICE"; then
             echo "Phone-only BLE HID APK must not require a TV accessibility service"
             exit 1
           fi
 
-      - name: Prepare installable APK
+      - name: Prepare installable Classic HID APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Veya-Remote-BLE-HID-v3.4.apk
-          sha256sum dist/Veya-Remote-BLE-HID-v3.4.apk > dist/SHA256SUMS.txt
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Veya-Remote-Classic-HID-v3.5.apk
+          sha256sum dist/Veya-Remote-Classic-HID-v3.5.apk > dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
