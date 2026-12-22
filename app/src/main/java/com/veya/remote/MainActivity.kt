@@ -84,8 +84,26 @@ class MainActivity : Activity(), BleHidController.Listener {
         })
         connectButton = actionButton("Start / Reconnect") { startOrReconnect() }
         card.addView(connectButton, LinearLayout.LayoutParams(-1, dp(48)))
-        card.addView(actionButton("Bluetooth compatibility check") {
-            status.text = controller.diagnostics()
+        card.addView(actionButton("Bluetooth diagnostics (detailed)") {
+            val details = controller.diagnostics()
+            val diagnosticText = TextView(this).apply {
+                text = details
+                textSize = 12f
+                setTextColor(Color.rgb(220, 230, 240))
+                setTextIsSelectable(true)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            val scroll = ScrollView(this).apply { addView(diagnosticText) }
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Veya Bluetooth Diagnostics")
+                .setView(scroll)
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Copy") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Veya Bluetooth Diagnostics", details))
+                    Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                }
+                .show()
         }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(7) })
         root.addView(card)
 
