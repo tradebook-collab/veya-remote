@@ -6,11 +6,11 @@ android {
     namespace = "com.veya.remote"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.veya.remote.blehid34"
+        applicationId = "com.veya.remote.classichid35"
         minSdk = 28
         targetSdk = 32
-        versionCode = 34
-        versionName = "3.4-ble-diagnostics"
+        versionCode = 35
+        versionName = "3.5-classic-hid"
     }
     signingConfigs {
         getByName("debug") {
