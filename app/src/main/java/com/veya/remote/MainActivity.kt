@@ -167,8 +167,7 @@ class MainActivity : Activity(), ClassicHidController.Listener {
     private fun startOrReconnect() {
         if (Build.VERSION.SDK_INT >= 31) {
             val missing = arrayOf(
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.BLUETOOTH_ADVERTISE
+                Manifest.permission.BLUETOOTH_CONNECT
             ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) {
                 requestPermissions(missing.toTypedArray(), 410)
