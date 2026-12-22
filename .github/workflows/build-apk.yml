@@ -44,7 +44,7 @@ jobs:
           "$AAPT" dump badging "$APK" | grep -F "sdkVersion:'28'"
           "$AAPT" dump permissions "$APK" | grep -F "android.permission.BLUETOOTH_CONNECT"
           if "$AAPT" dump permissions "$APK" | grep -E "BIND_ACCESSIBILITY_SERVICE|ACCESSIBILITY_SERVICE"; then
-            echo "Phone-only BLE HID APK must not require a TV accessibility service"
+            echo "Phone-only Classic HID APK must not require a TV accessibility service"
             exit 1
           fi
 
@@ -56,7 +56,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Veya-Remote-BLE-HID-v3.4
+          name: Veya-Remote-Classic-HID-v3.5
           path: dist/*
           if-no-files-found: error
           retention-days: 14
