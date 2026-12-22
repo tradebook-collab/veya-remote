@@ -2,7 +2,10 @@ package com.veya.remote
 
 import android.bluetooth.*
 import android.bluetooth.le.*
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -67,6 +70,69 @@ class BleHidController(private val context: Context, private val listener: Liste
     private var keyboardOutput: BluetoothGattCharacteristic? = null
     private var protocolMode = true
     private val enabled = ConcurrentHashMap<String, Boolean>()
+    @Volatile private var lastGattEvent = "No GATT callback received"
+    @Volatile private var lastGattStatus = "none"
+    @Volatile private var lastCccdEvent = "none"
+    @Volatile private var lastReadEvent = "none"
+    @Volatile private var lastWriteEvent = "none"
+    @Volatile private var lastNotificationEvent = "none"
+    @Volatile private var lastBondEvent = "none"
+    @Volatile private var notificationAttempts = 0
+    @Volatile private var notificationAccepted = 0
+    private var monitorReceiverRegistered = false
+
+    private val monitorReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            }
+            val name = device?.let { safeName(it) } ?: "unknown device"
+            when (intent.action) {
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
+                    lastBondEvent = name + " bond=" + bondLabel(state)
+                    listener.onStatus("Bluetooth bond update: " + lastBondEvent)
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    lastBondEvent = name + " ACL_CONNECTED (not proof of GATT HID)"
+                    listener.onStatus("Bluetooth ACL link detected for " + name + ". Checking GATT HID separately.")
+                }
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    lastBondEvent = name + " ACL_DISCONNECTED"
+                    listener.onStatus("Bluetooth ACL link disconnected for " + name + ".")
+                }
+            }
+        }
+    }
+
+    private fun bondLabel(state: Int) = when (state) {
+        BluetoothDevice.BOND_BONDED -> "BONDED"
+        BluetoothDevice.BOND_BONDING -> "BONDING"
+        BluetoothDevice.BOND_NONE -> "NONE"
+        else -> "UNKNOWN($state)"
+    }
+
+    private fun registerMonitorReceiver() {
+        if (monitorReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(monitorReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION")
+                context.registerReceiver(monitorReceiver, filter)
+            }
+            monitorReceiverRegistered = true
+        } catch (e: Exception) {
+            lastBondEvent = "receiver registration failed: " + (e.message ?: "unknown")
+        }
+    }
 
     private fun peerKey(device: BluetoothDevice, id: Int) = device.address + ":" + id
     private fun reportId(c: BluetoothGattCharacteristic): Int? = when {
@@ -91,6 +157,8 @@ class BleHidController(private val context: Context, private val listener: Liste
 
     private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
+            lastGattEvent = "SERVICE_ADDED uuid=" + service.uuid
+            lastGattStatus = statusLabel(status) + " (" + status + ")"
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 listener.onStatus("GATT service registration failed for " + service.uuid + ": " + status)
                 return
@@ -103,21 +171,43 @@ class BleHidController(private val context: Context, private val listener: Liste
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothGatt.STATE_CONNECTED) {
+            lastGattEvent = "CONNECTION_STATE device=" + safeName(device) + " state=" + connectionLabel(newState)
+            lastGattStatus = statusLabel(status) + " (" + status + ")"
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 peer = device
                 prefs.edit().putString("tv_address", device.address).putString("tv_name", safeName(device)).apply()
                 stopAdvertising()
                 listener.onConnectionChanged(true, safeName(device))
-                listener.onStatus("BLE connected to " + safeName(device) + ". Bond: " + bondState(device) + ".")
-            } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
+                listener.onStatus("GATT connected to " + safeName(device) + ". Bond: " + bondState(device) + ".")
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 if (peer?.address == device.address) peer = null
+                enabled.keys.removeAll { it.startsWith(device.address + ":") }
                 listener.onConnectionChanged(false, safeName(device))
-                listener.onStatus("TV disconnected. Restarting connectable advertising for reconnect…")
+                listener.onStatus("GATT disconnected from " + safeName(device) + " • " + statusLabel(status) + " (" + status + "). Restarting advertising…")
                 handler.postDelayed({ if (serviceReady && peer == null) advertise() }, 900)
+            } else if (newState == BluetoothProfile.STATE_CONNECTING) {
+                listener.onStatus("GATT connection is being established with " + safeName(device) + "…")
+            } else {
+                listener.onStatus("GATT state: " + connectionLabel(newState) + " • " + statusLabel(status) + " (" + status + ")")
             }
         }
 
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            lastGattEvent = "MTU_CHANGED device=" + safeName(device) + " mtu=" + mtu
+        }
+
+        override fun onPhyUpdate(device: BluetoothDevice, txPhy: Int, rxPhy: Int, status: Int) {
+            lastGattEvent = "PHY_UPDATE tx=" + txPhy + " rx=" + rxPhy
+            lastGattStatus = statusLabel(status) + " (" + status + ")"
+        }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            lastNotificationEvent = "callback device=" + safeName(device) + " status=" + statusLabel(status) + " (" + status + ")"
+            if (status == BluetoothGatt.GATT_SUCCESS) notificationAccepted++
+        }
+
         override fun onCharacteristicReadRequest(d: BluetoothDevice, id: Int, offset: Int, c: BluetoothGattCharacteristic) {
+            lastReadEvent = "device=" + safeName(d) + " uuid=" + c.uuid + " offset=" + offset
             val value = when {
                 c.uuid == INFO -> HID_INFO_VALUE
                 c.uuid == MAP -> MAP_VALUE
@@ -152,6 +242,11 @@ class BleHidController(private val context: Context, private val listener: Liste
                 val reportId = reportId(desc.characteristic) ?: -1
                 enabled[peerKey(d, reportId)] = isOn
                 desc.value = value.copyOf()
+                lastCccdEvent = "device=" + safeName(d) + " reportId=" + reportId + " notify=" + isOn +
+                    " value=" + value.joinToString("") { "%02X".format(it) }
+            } else {
+                lastCccdEvent = "descriptor write uuid=" + desc.uuid + " value=" +
+                    value.joinToString("") { "%02X".format(it) }
             }
             if (responseNeeded) server?.sendResponse(d, id, BluetoothGatt.GATT_SUCCESS, 0, null)
         }
@@ -159,13 +254,15 @@ class BleHidController(private val context: Context, private val listener: Liste
         override fun onCharacteristicWriteRequest(d: BluetoothDevice, id: Int, c: BluetoothGattCharacteristic,
             preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
             if (c.uuid == MODE && value.isNotEmpty()) protocolMode = value[0].toInt() != 0
-            if (c === keyboardOutput) c.value = value.copyOf()
-            else c.value = value.copyOf()
+            c.value = value.copyOf()
+            lastWriteEvent = "device=" + safeName(d) + " uuid=" + c.uuid + " bytes=" +
+                value.joinToString("") { "%02X".format(it) } + " response=" + responseNeeded
             if (responseNeeded) server?.sendResponse(d, id, BluetoothGatt.GATT_SUCCESS, 0, null)
         }
     }
 
     fun start() {
+        registerMonitorReceiver()
         val a = adapter
         if (a == null || !a.isEnabled) {
             listener.onStatus(if (a == null) "Bluetooth hardware unavailable." else "Turn Bluetooth on and retry.")
