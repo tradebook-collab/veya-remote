@@ -439,20 +439,35 @@ class BleHidController(private val context: Context, private val listener: Liste
     }
 
     private fun sendReport(d: BluetoothDevice, value: ByteArray, id: Int): Boolean {
-        val g = server ?: return false
+        val g = server ?: run {
+            lastNotificationEvent = "NOT_SENT: GATT server is closed"
+            return false
+        }
+        notificationAttempts++
         val targets = mutableListOf<BluetoothGattCharacteristic>()
         if (id == 1) {
             keyboard?.let { if (subscribed(d, it)) targets.add(it) }
             bootInput?.let { if (subscribed(d, it)) targets.add(it) }
         } else consumer?.let { if (subscribed(d, it)) targets.add(it) }
-        var ok = false
-        targets.forEach {
-            it.value = value.copyOf()
+
+        if (targets.isEmpty()) {
+            lastNotificationEvent = "NOT_SENT: reportId=" + id + " • TV has not enabled CCCD notification"
+            return false
+        }
+        var accepted = 0
+        targets.forEach { characteristic ->
+            characteristic.value = value.copyOf()
             try {
                 @Suppress("DEPRECATION")
-                if (g.notifyCharacteristicChanged(d, it, false)) ok = true
-            } catch (_: Exception) { }
+                if (g.notifyCharacteristicChanged(d, characteristic, false)) accepted++
+            } catch (e: Exception) {
+                lastNotificationEvent = "notify exception: " + (e.message ?: e.javaClass.simpleName)
+            }
         }
+        notificationAccepted += accepted
+        val ok = accepted > 0
+        lastNotificationEvent = "reportId=" + id + " acceptedByAndroid=" + ok +
+            " targets=" + targets.size + " callsAccepted=" + accepted
         return ok
     }
 
@@ -492,7 +507,26 @@ class BleHidController(private val context: Context, private val listener: Liste
     fun diagnostics(): String {
         val a = adapter ?: return "Bluetooth adapter not available."
         val adv = try { a.bluetoothLeAdvertiser != null } catch (_: Exception) { false }
-        val bonded = try { a.bondedDevices.joinToString { safeName(it) + " / " + bondState(it) } } catch (_: Exception) { "permission unavailable" }
+        val bonded = try {
+            a.bondedDevices.joinToString("\n") {
+                safeName(it) + " / " + it.address + " / " + bondLabel(it.bondState)
+            }
+        } catch (e: Exception) { "permission unavailable: " + (e.message ?: "unknown") }
+        val connectedGattPeers = try {
+            manager.getConnectedDevices(BluetoothProfile.GATT_SERVER).joinToString {
+                safeName(it) + " / " + it.address
+            }.ifBlank { "none" }
+        } catch (e: Exception) { "unavailable: " + (e.message ?: "unknown") }
+        val active = peer
+        val subscriptionState = if (active == null) "no GATT peer" else
+            "keyboard=" + (keyboard?.let { subscribed(active, it) } ?: false) +
+            ", consumer=" + (consumer?.let { subscribed(active, it) } ?: false) +
+            ", bootKeyboard=" + (bootInput?.let { subscribed(active, it) } ?: false)
+        val savedBond = try {
+            val address = prefs.getString("tv_address", null)
+            if (address.isNullOrBlank()) "no saved TV" else bondLabel(a.getRemoteDevice(address).bondState)
+        } catch (_: Exception) { "unavailable" }
+
         return "Device: " + Build.MANUFACTURER + " " + Build.MODEL +
             "\nAndroid API: " + Build.VERSION.SDK_INT +
             "\nBluetooth enabled: " + a.isEnabled +
@@ -501,9 +535,22 @@ class BleHidController(private val context: Context, private val listener: Liste
             "\nGATT server: " + (server != null) +
             "\nHID service ready: " + serviceReady +
             "\nAdvertising: " + advertising +
-            "\nConnected device: " + (peer?.let { safeName(it) } ?: "none") +
+            "\nGATT peer: " + (active?.let { safeName(it) + " / " + it.address } ?: "NONE") +
+            "\nGATT connected devices: " + connectedGattPeers +
             "\nSaved TV: " + prefs.getString("tv_name", "none") +
-            "\nPaired devices: " + bonded
+            "\nSaved TV address: " + prefs.getString("tv_address", "none") +
+            "\nSaved TV bond state: " + savedBond +
+            "\nHID subscriptions: " + subscriptionState +
+            "\nLast GATT event: " + lastGattEvent +
+            "\nLast GATT status: " + lastGattStatus +
+            "\nLast CCCD event: " + lastCccdEvent +
+            "\nLast characteristic read: " + lastReadEvent +
+            "\nLast characteristic write: " + lastWriteEvent +
+            "\nLast notification: " + lastNotificationEvent +
+            "\nNotification attempts: " + notificationAttempts +
+            "\nNotifications accepted by Android: " + notificationAccepted +
+            "\nLast bond / ACL event: " + lastBondEvent +
+            "\nPaired devices:\n" + bonded
     }
 
     private fun phoneName() = try { adapter?.name ?: "Android phone" } catch (_: Exception) { "Android phone" }
@@ -519,6 +566,10 @@ class BleHidController(private val context: Context, private val listener: Liste
     fun close() {
         stopAdvertising()
         handler.removeCallbacksAndMessages(null)
+        if (monitorReceiverRegistered) {
+            try { context.unregisterReceiver(monitorReceiver) } catch (_: Exception) { }
+            monitorReceiverRegistered = false
+        }
         try { server?.clearServices() } catch (_: Exception) { }
         try { server?.close() } catch (_: Exception) { }
         server = null
